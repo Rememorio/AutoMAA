@@ -131,7 +131,7 @@ final class WeeklyAnnihilationTests: XCTestCase {
         }
     }
 
-    func testUnconfirmedAttemptSurvivesWeekRolloverAndCannotConfirmTheNewWeek() {
+    func testUnconfirmedAttemptExpiresWithItsWeekAndCannotConfirmTheNewWeek() {
         let client = client(.official)
         let account = UUID(), now = date("2026-09-13T19:59:59Z")
         var state = WeeklyAnnihilationState()
@@ -139,7 +139,7 @@ final class WeeklyAnnihilationTests: XCTestCase {
                      weekStart: GameWeek(client: client.kind, at: now).start, at: now)
         XCTAssertTrue(state.canConfirmComplete(client: client, accountID: account, at: now))
         XCTAssertFalse(state.canConfirmComplete(client: client, accountID: account, at: now.addingTimeInterval(1)))
-        XCTAssertEqual(state.status(for: policy, client: client, accountID: account, at: now.addingTimeInterval(1)), .unconfirmed)
+        XCTAssertEqual(state.status(for: policy, client: client, accountID: account, at: now.addingTimeInterval(1)), .pending)
         XCTAssertEqual(state.status(for: .init(), client: client, accountID: account, at: now), .disabled)
     }
 

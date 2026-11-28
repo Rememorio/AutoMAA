@@ -102,7 +102,7 @@ struct ActivityWorkspaceTests {
         if !maintenance { #expect(model.lastReport?.cancelled == true) }
     }
 
-    @Test("overview reviews a single account in place and opens the plan for multiple accounts")
+    @Test("overview handles a single account locally and opens a plan without dispatching multi-account work")
     @MainActor
     func reviewOpensAtTheCorrectScope() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "automaa-review-scope-\(UUID())")
@@ -118,18 +118,24 @@ struct ActivityWorkspaceTests {
         let result = FightResult(status: .unconfirmed, stage: "1-7", reason: .interruptedBattle, kind: .regular)
         state.record(result, for: steps[0].key)
         try store.save(state)
-        model.reviewFight(in: plan.id)
-        guard case let .review(item) = model.fightRecoveryDestination else {
-            Issue.record("应直接打开已选账号的核实窗口")
-            return
-        }
+        model.reloadActivityHistory()
+        let item = try #require(model.dashboardSnapshot(at: Date()).attention.first?.recovery)
         #expect(item.step == steps[0])
+        model.handleRegularFightWithoutRetry(item)
+        #expect(model.executionState.fightResults?[steps[0].key]?.status == .manuallyHandled)
         #expect(model.selection == .overview)
         #expect(!model.isWorkflowRunning)
-        model.fightRecoveryDestination = nil
+
         state.record(result, for: steps[1].key)
         try store.save(state)
-        model.reviewFight(in: plan.id)
+        model.reloadActivityHistory()
+        let attention = try #require(model.dashboardSnapshot(at: Date()).attention.first)
+        guard case let .planActivity(owner) = attention.destination else {
+            Issue.record("应前往待补跑方案的运行概况")
+            return
+        }
+        model.showPlanActivity(owner)
+        #expect(!model.isWorkflowRunning)
         #expect(model.fightRecoveryDestination == nil)
         #expect(model.selection == .plan(plan.id))
         #expect(model.planActivityRequest == plan.id)
@@ -152,7 +158,9 @@ struct ActivityWorkspaceTests {
         let failure = FightResult(status: .failed, reason: .missingRegularTarget, kind: .regular)
         state.record(failure, for: step.key)
         try ExecutionStateStore(directories: model.directories).save(state)
-        model.reviewFight(in: plan.id)
+        model.reloadActivityHistory()
+        let recovery = try #require(model.continuation(for: plan.id).fightRecoveryItems.first)
+        model.reviewFight(recovery)
         guard case let .stage(context) = model.fightRecoveryDestination else {
             Issue.record("应直接打开缺少关卡的账号表单")
             return
@@ -189,7 +197,9 @@ struct ActivityWorkspaceTests {
         state.record(failure, for: step.key)
         try ExecutionStateStore(directories: model.directories).save(state)
 
-        model.reviewFight(in: plan.id)
+        model.reloadActivityHistory()
+        let recovery = try #require(model.continuation(for: plan.id).fightRecoveryItems.first)
+        model.reviewFight(recovery)
 
         #expect(model.fightRecoveryDestination == nil)
         #expect(model.selection == .plan(plan.id))

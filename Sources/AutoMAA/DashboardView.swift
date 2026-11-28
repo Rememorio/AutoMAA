@@ -12,7 +12,7 @@ struct DashboardView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     DashboardFocusView(summary: snapshot.focusedPlan, blocker: snapshot.focusedBlocker)
                     if let next = snapshot.upcoming.first { nextSchedule(next, at: context.date) }
-                    if !snapshot.attention.isEmpty { attention(snapshot.attention) }
+                    if !snapshot.attention.isEmpty { attention(snapshot.attention, focusedID: snapshot.focusedPlan?.id) }
                     if !snapshot.recentRuns.isEmpty { recentActivity(snapshot.recentRuns) }
                 }
             }
@@ -20,7 +20,7 @@ struct DashboardView: View {
         .workspaceToolbar(for: .overview, title: "今日总览")
     }
 
-    private func attention(_ items: [DashboardAttentionItem]) -> some View {
+    private func attention(_ items: [DashboardAttentionItem], focusedID: UUID?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 SectionHeading(title: "需要处理")
@@ -33,11 +33,21 @@ struct DashboardView: View {
                 }
             }
             summaryRows(showsAllAttention ? items : Array(items.prefix(3))) { item in
-                let account = item.accountStep.map(model.pendingWorkContext)
-                DashboardSummaryRow(title: account ?? item.title, detail: Text(account == nil ? item.detail : "\(item.title) · \(item.detail)"),
-                                    outcome: item.isResumable ? nil : .awaitingReview,
-                                    help: item.isResumable ? "查看本轮剩余任务" : item.title) {
-                    open(item.destination)
+                if let recovery = item.recovery, recovery.step.planID == focusedID {
+                    let context = model.pendingWorkContext(recovery.step)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("\(item.detail) · \(context)").font(.caption).foregroundStyle(.secondary)
+                        FightRecoveryRow(item: recovery, context: context)
+                    }
+                    .padding(.vertical, 7)
+                } else if case .planActivity = item.destination {
+                    let account = item.recovery.map { model.pendingWorkContext($0.step) }
+                    let detail = [account, item.title].compactMap { $0 }.joined(separator: " · ")
+                    DashboardSummaryRow(title: item.detail, detail: Text(detail), outcome: nil,
+                                        help: "查看「\(item.detail)」的运行概况") { open(item) }
+                } else {
+                    DashboardSummaryRow(title: item.title, detail: Text(item.detail), outcome: .awaitingReview,
+                                        help: item.title) { open(item) }
                 }
             }
         }
@@ -96,10 +106,9 @@ struct DashboardView: View {
         }
     }
 
-    private func open(_ destination: DashboardAttentionItem.Destination) {
-        switch destination {
-        case let .reviewFight(id): model.reviewFight(in: id)
-        case let .resumePlan(id): model.showPlanActivity(id)
+    private func open(_ item: DashboardAttentionItem) {
+        switch item.destination {
+        case let .planActivity(id): model.showPlanActivity(id)
         case let .readiness(id): model.readinessRequest = .init(id: id)
         case let .schedule(id): model.showArrangement(for: id, opensAtSchedule: true)
         }
@@ -117,7 +126,7 @@ private struct DashboardSummaryRow: View {
     var body: some View {
         Button(action: open) {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: outcome?.symbol ?? "play.circle")
+                Image(systemName: outcome?.symbol ?? "checklist")
                     .font(.system(size: 13))
                     .foregroundStyle(outcome?.color ?? .secondary)
                     .frame(width: 18, height: 16)

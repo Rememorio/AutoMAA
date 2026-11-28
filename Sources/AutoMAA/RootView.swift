@@ -1,6 +1,12 @@
 import AutoMAAKit
 import SwiftUI
 
+struct RoundRestartPrompt: Equatable {
+    let planID: UUID
+    let planName: String
+    let roundID: UUID
+}
+
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
@@ -19,11 +25,23 @@ struct RootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .focusedSceneValue(\.workspaceActive, true)
         .focusedSceneValue(\.workspaceChromeController, chrome)
+        .alert("重新开始一轮？", isPresented: Binding(
+            get: { model.restartPrompt != nil },
+            set: { if !$0 { model.restartPrompt = nil } }
+        ), presenting: model.restartPrompt) { prompt in
+            Button("取消", role: .cancel) {}
+            Button("重新开始", role: .destructive) { model.confirmNewRound(prompt) }
+        } message: { prompt in
+            Text("「\(prompt.planName)」的当前轮次将归档。新一轮会重新执行已完成的任务，并按方案重新计算作战次数和消耗额度。")
+        }
         .sheet(item: $model.entityEditor) { request in
             EntityEditorSheet(request: request).environmentObject(model)
         }
         .sheet(item: $model.fightRecoveryDestination) { destination in
             switch destination {
+            case let .supplement(review):
+                FightRetrySelectionView(initialReview: review).environmentObject(model)
+                    .focusedSceneValue(\.workspaceActive, false)
             case let .review(item):
                 FightRecoveryReview(item: item).environmentObject(model)
                     .focusedSceneValue(\.workspaceActive, false)

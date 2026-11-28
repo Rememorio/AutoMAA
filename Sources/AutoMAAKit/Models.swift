@@ -663,7 +663,7 @@ public struct WorkflowRunSummary: Codable, Sendable, Equatable {
         var parts = ["\(completedSteps)/\(totalSteps) 个步骤完成"]
         if failedSteps > 0 { parts.append("\(failedSteps) 个失败") }
         if unnecessarySteps > 0 { parts.append("\(unnecessarySteps) 个无需执行") }
-        if manuallyHandledSteps > 0 { parts.append("\(manuallyHandledSteps) 个已人工处理，今天不再重试") }
+        if manuallyHandledSteps > 0 { parts.append("\(manuallyHandledSteps) 个已人工跳过") }
         if unconfirmedSteps > 0 { parts.append("\(unconfirmedSteps) 个结果未确认") }
         if unexecutedSteps > 0 { parts.append("\(unexecutedSteps) 个未执行") }
         if pendingWeeklyAnnihilation > 0 { parts.append("\(pendingWeeklyAnnihilation) 个账号本周剿灭待补打") }

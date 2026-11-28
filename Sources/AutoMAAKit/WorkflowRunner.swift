@@ -22,6 +22,8 @@ private struct TaskRunOutcome {
     var fightResult: FightResult? = nil
     var fightDescription: String? = nil
     var executedFightPhases: [FightResult] = []
+    var commandCancelled = false
+    var heldEarlierBatch = false
 
     func summarizingFightPhases(_ phases: [(kind: FightKind, result: FightResult)]) -> Self {
         var outcome = self
@@ -261,13 +263,14 @@ public final class WorkflowRunner {
         planID: UUID,
         request: WorkflowRunRequest = .newRound,
         retryStep: WorkflowStep? = nil,
-        reviewedFight: FightRecoveryItem? = nil
+        reviewedFight: FightRecoveryItem? = nil,
+        includingUncertainFights: [FightRecoveryItem] = []
     ) async -> WorkflowReport {
         let runID = UUID()
         let control = WorkflowRunControl(directories: directories)
         let task = Task {
-            await runWorkflow(configuration, planID: planID, request: request,
-                              retryStep: retryStep ?? reviewedFight?.step, reviewedFight: reviewedFight, runID: runID)
+            await runWorkflow(configuration, planID: planID, request: request, retryStep: retryStep ?? reviewedFight?.step,
+                              reviewedFight: reviewedFight, includingUncertainFights: includingUncertainFights, runID: runID)
         }
         let monitor = Task {
             while !Task.isCancelled {
@@ -296,6 +299,7 @@ public final class WorkflowRunner {
         request: WorkflowRunRequest,
         retryStep: WorkflowStep?,
         reviewedFight: FightRecoveryItem?,
+        includingUncertainFights: [FightRecoveryItem],
         runID: UUID
     ) async -> WorkflowReport {
         var report = WorkflowReport()
@@ -395,18 +399,32 @@ public final class WorkflowRunner {
             emit(.failed, report.fatalError!, 0, .error)
             return report
         }
-        if let reviewedFight {
-            let current = PlanContinuation(configuration: configuration, planID: planID, state: state,
-                                           history: [], weeklyAnnihilation: weeklyAnnihilation, stageMemory: fightStageMemory, now: runDate)
-            guard retryStep == reviewedFight.step, current.fightRecoveryItems.contains(reviewedFight) else {
-                report.fatalError = FightManualHandlingError.staleResult.localizedDescription
-                emit(.failed, report.fatalError!, 0, .error)
-                return report
-            }
+        let current = PlanContinuation(configuration: configuration, planID: planID, state: state,
+                                       history: [], weeklyAnnihilation: weeklyAnnihilation, stageMemory: fightStageMemory, now: runDate)
+        let isResume: Bool
+        if case .resume = request { isResume = true } else { isResume = false }
+        if let reviewedFight, retryStep != reviewedFight.step || !current.fightRecoveryItems.contains(reviewedFight) {
+            report.fatalError = FightManualHandlingError.staleResult.localizedDescription
+            emit(.failed, report.fatalError!, 0, .error)
+            return report
+        }
+        guard includingUncertainFights.allSatisfy({ isResume && current.fightRecoveryItems.contains($0) }) else {
+            report.fatalError = FightManualHandlingError.staleResult.localizedDescription
+            emit(.failed, report.fatalError!, 0, .error)
+            return report
+        }
+        let authorized = Set(includingUncertainFights.map(\.step.key))
+        let safeToResume = isResume ? Set(current.fightRecoveryItems.filter(\.canRetrySafely).map(\.step.key)) : []
+        func mayRepeatFight(_ key: String) -> Bool {
+            retryStep?.key == key || authorized.contains(key) || safeToResume.contains(key)
         }
         let round: ExecutionRound
         switch request {
-        case .newRound:
+        case let .restart(roundID) where current.resumableRoundID != roundID || current.newRoundTasks == 0:
+            report.fatalError = "当前轮次已变化，请重新查看方案"
+            emit(.failed, report.fatalError!, 0, .error)
+            return report
+        case .newRound, .restart:
             round = state.startRound(for: planID, at: runDate)
         case let .resume(roundID):
             guard let current = state.currentRound(for: planID), current.id == roundID else {
@@ -446,7 +464,7 @@ public final class WorkflowRunner {
             client.accounts.filter(plan.includes).contains { account in
                 plan.enabledTasks.contains { task in
                     let key = checkpointKey(plan: plan, client: client, account: account, task: task)
-                    return !state.isResolved(key) && (retryStep != nil || !state.needsFightConfirmation(key))
+                    return !state.isResolved(key) && (mayRepeatFight(key) || !state.needsFightConfirmation(key))
                 }
             }
         }
@@ -555,14 +573,14 @@ public final class WorkflowRunner {
                 )
                 continue
             }
-            if retryStep == nil, activeAccounts.allSatisfy({ account in
+            if activeAccounts.allSatisfy({ account in
                 plan.enabledTasks.allSatisfy { task in
                     let key = checkpointKey(plan: plan, client: client, account: account, task: task)
-                    return state.isResolved(key) || state.needsFightConfirmation(key)
+                    return state.isResolved(key) || (state.needsFightConfirmation(key) && !mayRepeatFight(key))
                 }
             }) {
                 visitedSteps += clientStepCount
-                emit(.runningTask, "\(clientText(client))仅剩待确认作战，请在方案的「运行概况」核实",
+                emit(.runningTask, "\(clientText(client))剩余作战可能已经结算，本次未再次派发",
                      Double(visitedSteps) / Double(totalSteps), .warning, client: client)
                 continue
             }
@@ -702,7 +720,7 @@ public final class WorkflowRunner {
                         continue
                     }
 
-                    if retryStep == nil, state.needsFightConfirmation(key) {
+                    if state.needsFightConfirmation(key), !mayRepeatFight(key) {
                         visitedSteps += 1
                         var previousFight = state.fightResults?[key]
                         previousFight?.totalDrops = nil
@@ -716,7 +734,9 @@ public final class WorkflowRunner {
                         if task == .fight {
                             outcome = try await runFight(plan: plan, account: account, client: client,
                                                         configuration: configuration, runDate: runDate, state: &state,
-                                                        memory: &fightStageMemory, weekly: &weeklyAnnihilation)
+                                                        memory: &fightStageMemory, weekly: &weeklyAnnihilation,
+                                                        isSupplement: isResume || retryStep != nil,
+                                                        includingUncertain: authorized.contains(key) || retryStep?.key == key)
                         } else {
                             outcome = try await runTask(
                                 task, plan: plan, account: account, client: client, configuration: configuration,
@@ -802,7 +822,10 @@ public final class WorkflowRunner {
                              client: client, account: account, task: task,
                              details: details.isEmpty ? nil : details,
                              fightResult: result, executedFightPhases: outcome.executedFightPhases)
-                        if result.status == .unconfirmed { break accountLoop }
+                        if result.status == .unconfirmed {
+                            if outcome.heldEarlierBatch { continue taskLoop }
+                            break accountLoop
+                        }
                     }
                     if outcome.succeeded {
                         if outcome.fightResult == nil || outcome.fightResult?.status == .completed { report.succeededSteps += 1 }
@@ -1994,11 +2017,30 @@ public final class WorkflowRunner {
         runDate: Date,
         state: inout ExecutionState,
         memory: inout FightStageMemory,
-        weekly: inout WeeklyAnnihilationState
+        weekly: inout WeeklyAnnihilationState,
+        isSupplement: Bool,
+        includingUncertain: Bool
     ) async throws -> TaskRunOutcome {
         let key = checkpointKey(plan: plan, client: client, account: account, task: .fight)
         let weeklyStatus = weekly.status(for: plan.fight.weeklyAnnihilation, client: client, accountID: account.id, at: now())
-        let previous = state.fightProgress?[key]
+        var previous = state.fightProgress?[key]
+        // Older checkpoints can predate phase storage. Restore the stage before resolving or inspecting a target.
+        if previous == nil, let stored = state.fightResults?[key], !stored.isResolved {
+            var restored = FightProgress(regularStage: "")
+            if (stored.kind == .annihilation || FightStagePolicy.isAnnihilation(stored.stage ?? "")),
+               plan.fight.weeklyAnnihilation.enabled {
+                restored.annihilation = stored
+            } else {
+                restored.regular = stored
+                restored.regularStage = FightStagePolicy.isAnnihilation(stored.stage ?? "")
+                    ? "Annihilation" : FightStagePolicy.regularStage(from: stored.stage ?? "", times: 1) ?? ""
+            }
+            previous = restored
+        }
+        if isSupplement, previous?.regular?.status == .unconfirmed, previous?.regularStage.isEmpty == true,
+           let observed = FightStagePolicy.regularStage(from: previous?.regular?.stage ?? "", times: 1) {
+            previous?.regularStage = observed
+        }
         let needsAnnihilation = FightProgress.needsAnnihilation(previous, weeklyStatus: weeklyStatus)
         let needsRegularTarget = FightStagePolicy.requiresExplicitRegularStage(in: plan.fight, progress: previous)
         let resolution = FightStagePolicy.resolve(plan.fight, memory: memory, clientID: client.id, accountID: account.id, progress: previous)
@@ -2041,7 +2083,10 @@ public final class WorkflowRunner {
         }
         var progress = previous ?? FightProgress(regularStage: stage)
         if progress.canReselectRegularStage {
+            let previousAttempt = progress.regular
             progress.reselectRegularStage(stage)
+            // A navigation failure permits a different target, but cannot renew the original round's budget.
+            if previousAttempt?.retryBudget != nil { progress.regular = previousAttempt }
             emit(.runningTask, "\(accountText(account))：上次选关失败且未开战，本次使用当前方案的关卡与兜底设置；已完成阶段保留",
                  0, .info, client: client, account: account, task: .fight)
         }
@@ -2087,6 +2132,7 @@ public final class WorkflowRunner {
             var outcome = try await runFightPhase(
                 isAnnihilation: isAnnihilation, plan: plan, account: account, client: client,
                 configuration: configuration, runDate: runDate, progress: &progress, state: &state, weekly: &weekly,
+                isSupplement: isSupplement, includingUncertain: includingUncertain,
                 useCurrentStage: !isAnnihilation && useCurrentStage && progress.fallbackStage == nil
             )
             var candidates: [String] = []
@@ -2109,7 +2155,8 @@ public final class WorkflowRunner {
                 catch { throw FightPersistenceError(details: error.localizedDescription) }
                 outcome = try await runFightPhase(
                     isAnnihilation: false, plan: plan, account: account, client: client,
-                    configuration: configuration, runDate: runDate, progress: &progress, state: &state, weekly: &weekly
+                    configuration: configuration, runDate: runDate, progress: &progress, state: &state, weekly: &weekly,
+                    isSupplement: isSupplement, includingUncertain: includingUncertain
                 )
             }
             lastOutcome = outcome
@@ -2147,6 +2194,7 @@ public final class WorkflowRunner {
         progress: inout FightProgress,
         state: inout ExecutionState,
         weekly: inout WeeklyAnnihilationState,
+        isSupplement: Bool, includingUncertain: Bool,
         useCurrentStage: Bool = false
     ) async throws -> TaskRunOutcome {
         guard !Task.isCancelled else { throw RuntimeError.cancelled }
@@ -2160,6 +2208,31 @@ public final class WorkflowRunner {
         var phasePlan = plan
         if isAnnihilation {
             phasePlan.fight = FightConfiguration()
+        }
+        let prior = isAnnihilation ? progress.annihilation : progress.regular
+        let budget = FightRetryBudget.prior(to: prior, configuration: phasePlan.fight)
+        let allowed = includingUncertain ? budget.remaining : budget.safeRemaining
+        if isSupplement {
+            phasePlan.fight.medicine = nil
+            phasePlan.fight.medicineExpireDays = nil
+            phasePlan.fight.stone = nil
+            if let allowed {
+                if allowed == 0 {
+                    if budget.remaining == 0 {
+                        var done = FightResult(status: .unnecessary, stage: stage, reason: .timesLimit, kind: .regular)
+                        done.retryBudget = budget
+                        record(done)
+                        try persistFightState(state)
+                        return TaskRunOutcome(succeeded: true, recoveredAfterRetry: false, notices: [],
+                                              failureDetails: nil, fightResult: done)
+                    }
+                    return TaskRunOutcome(succeeded: false, recoveredAfterRetry: false, notices: [],
+                                          failureDetails: nil, fightResult: prior, heldEarlierBatch: true)
+                }
+                phasePlan.fight.usesCustomSettings = true
+                phasePlan.fight.times = allowed
+                phasePlan.fight.series = 1
+            }
         }
         phasePlan.fight.weeklyAnnihilation.enabled = false
         let dispatchedStage = useCurrentStage ? "" : stage
@@ -2177,7 +2250,8 @@ public final class WorkflowRunner {
             state.record(result, for: key, at: now())
         }
         // Persist the exact attempt before dispatch, including a selected fallback.
-        let dispatched = FightResult(status: .unconfirmed, stage: stage, reason: .missingEvidence, fallbackFrom: fallbackFrom)
+        var dispatched = FightResult(status: .unconfirmed, stage: stage, reason: .missingEvidence, fallbackFrom: fallbackFrom)
+        dispatched.retryBudget = budget.dispatching(times: allowed)
         record(dispatched)
         try persistFightState(state)
         if isAnnihilation || FightStagePolicy.isAnnihilation(stage) {
@@ -2206,6 +2280,13 @@ public final class WorkflowRunner {
                                      failureDetails: outcome.failureDetails)
         }
         result.fallbackFrom = fallbackFrom
+        result.retryBudget = budget.recording(result, includingUncertain: includingUncertain)
+        if isSupplement, budget.requiresDecision, result.status != .unconfirmed,
+           !includingUncertain || !result.isResolved {
+            outcome.heldEarlierBatch = result.isResolved
+            result.status = .unconfirmed
+            result.reason = prior?.reason ?? .interruptedBattle
+        }
         outcome.fightResult = result
         record(result)
         if isAnnihilation || result.kind == .annihilation || FightStagePolicy.isAnnihilation(stage) {
@@ -2218,6 +2299,7 @@ public final class WorkflowRunner {
                          for: key, at: now())
         }
         try persistFightState(state)
+        if outcome.commandCancelled || Task.isCancelled { throw RuntimeError.cancelled }
         if plan.fight.weeklyAnnihilation.enabled {
             emit(.runningTask, "\(accountText(account))：\(isAnnihilation ? "剿灭" : "常规作战")\(result.description)",
                  0, result.reason == .navigationUnavailable ? .warning : .info, client: client, account: account, task: .fight,
@@ -2286,7 +2368,7 @@ public final class WorkflowRunner {
                 await Task.detached(priority: .utility) { FightCommandEvidence.read(from: observationRoot) }.value
             } else { FightCommandEvidence() }
             let fightResult = task == .fight
-                ? evidence.observation.result(for: result, configuredStage: plan.fight.stageStrategy == .fixed ? plan.fight.stage : nil)
+                ? evidence.observation.result(for: result, configuredStage: plan.fight.stageStrategy == .fixed ? plan.fight.stage : nil, cancelled: Task.isCancelled)
                 : nil
             if let currentRunID, !evidence.callbacks.isEmpty {
                 diagnosticLogStore.append(
@@ -2294,11 +2376,12 @@ public final class WorkflowRunner {
                     command: "Fight callbacks", runID: currentRunID, sensitiveValues: currentSensitiveValues
                 )
             }
-            guard !result.cancelled, !Task.isCancelled else { throw RuntimeError.cancelled }
             if let fightResult {
                 return TaskRunOutcome(succeeded: fightResult.isResolved, recoveredAfterRetry: false, notices: [],
-                                      failureDetails: shortOutput(result), fightResult: fightResult)
+                                      failureDetails: shortOutput(result), fightResult: fightResult,
+                                      commandCancelled: result.cancelled || Task.isCancelled)
             }
+            guard !result.cancelled, !Task.isCancelled else { throw RuntimeError.cancelled }
             let outputNotices = workflowNotices(
                 for: task,
                 output: result.combinedOutput,

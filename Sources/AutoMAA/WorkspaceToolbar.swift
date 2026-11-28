@@ -66,6 +66,7 @@ final class WorkspaceChromeController: NSObject, NSToolbarDelegate {
     static let detailDividerID = NSToolbarItem.Identifier("AutoMAA.DetailDivider")
     static let detailID = NSToolbarItem.Identifier("AutoMAA.DetailControls")
     static let runID = NSToolbarItem.Identifier("AutoMAA.RunControls")
+    static let restartID = NSToolbarItem.Identifier("AutoMAA.RestartControl")
     static let stopID = NSToolbarItem.Identifier("AutoMAA.StopControl")
 
     let toolbar = NSToolbar(identifier: "AutoMAA.Workspace.\(UUID().uuidString)")
@@ -100,6 +101,17 @@ final class WorkspaceChromeController: NSObject, NSToolbarDelegate {
         images: [symbol("stop.fill", "安全停止"), symbol("play.fill", "运行方案")],
         selectionMode: .momentary, labels: ["安全停止", "运行方案"],
         target: self, action: #selector(performRunControl(_:)))
+    private lazy var restartItem: NSToolbarItem = {
+        let item = NSToolbarItem(itemIdentifier: Self.restartID)
+        item.label = "重新开始一轮"
+        item.image = symbol("arrow.clockwise", item.label)
+        item.isBordered = true
+        item.autovalidates = false
+        item.target = self
+        item.action = #selector(requestNewRound(_:))
+        item.visibilityPriority = .high
+        return item
+    }()
 
     override init() {
         super.init()
@@ -187,6 +199,8 @@ final class WorkspaceChromeController: NSObject, NSToolbarDelegate {
         let stopLabel = state.canStop ? state.stopHelp : "安全停止"
         updateSegment(runGroup, index: 0, enabled: state.canStop, help: state.stopHelp, label: stopLabel)
         updateSegment(runGroup, index: 1, enabled: state.canStart, help: state.startHelp, label: state.startLabel)
+        restartItem.isEnabled = state.canRestart
+        restartItem.toolTip = state.restartHelp
         stopItem.label = stopLabel
         stopItem.image?.accessibilityDescription = stopLabel
         stopItem.isEnabled = state.canStop
@@ -228,7 +242,7 @@ final class WorkspaceChromeController: NSObject, NSToolbarDelegate {
         ids += pageActions.map { pageID($0.id) }
         if detailSplit != nil { ids.append(Self.detailDividerID) }
         if detailSplit != nil { ids += detailActions.map { pageID($0.id) } }
-        if runPresentation == .plan { ids.append(Self.runID) }
+        if runPresentation == .plan { ids += [Self.runID, Self.restartID] }
         if detailSplit != nil, modesGroup != nil {
             if runPresentation == .stop { ids += [Self.stopID, .space] }
             ids.append(Self.detailID)
@@ -359,6 +373,10 @@ final class WorkspaceChromeController: NSObject, NSToolbarDelegate {
         WorkspaceRunControlState(model: model).stopWorkflow(in: model)
     }
 
+    @objc private func requestNewRound(_ sender: Any?) {
+        model?.requestNewRound()
+    }
+
     @objc private func selectMode(_ sender: Any?) {
         guard let modes else { return }
         let index = (sender as? NSToolbarItemGroup)?.selectedIndex
@@ -401,6 +419,7 @@ final class WorkspaceChromeController: NSObject, NSToolbarDelegate {
             return NSTrackingSeparatorToolbarItem(identifier: id, splitView: detailSplit, dividerIndex: 0)
         }
         if id == Self.runID { return runGroup }
+        if id == Self.restartID { return restartItem }
         if id == Self.stopID { return stopItem }
         if id == Self.detailID { return modesGroup }
         if let item = pageItems[id] { return item }

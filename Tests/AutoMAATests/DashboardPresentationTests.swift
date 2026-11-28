@@ -80,24 +80,24 @@ struct DashboardPresentationTests {
         progress.newRoundTasks = 1
         let value = snapshot([summary(plan, progress: progress)], current: plan.id)
         #expect(value.recentRuns.isEmpty)
-        #expect(value.attention.map(\.title) == ["2 项作战待处理"])
-        #expect(value.attention.first?.destination == .reviewFight(plan.id))
-        #expect(value.attention.first?.accountStep == nil)
+        #expect(value.attention.map(\.title) == ["2 项作战未完成"])
+        #expect(value.attention.first?.destination == .planActivity(plan.id))
+        #expect(value.attention.first?.recovery == nil)
 
         progress.newRoundTasks = 0
         progress.fightRecoveryItems.removeLast()
         let focused = snapshot([summary(plan, progress: progress)], current: plan.id)
-        #expect(focused.focusedPlan?.progress.blockingFightAction == "核实作战")
-        #expect(focused.attention.isEmpty)
+        #expect(focused.focusedPlan?.progress.preferredRunRequest == nil)
+        #expect(focused.attention.first?.recovery?.step == progress.fightRecoveryItems.first?.step)
         let other = summary(.init(name: "其他方案"))
         let unfocused = snapshot([summary(plan, progress: progress), other], current: other.id)
-        #expect(unfocused.attention.map(\.destination) == [.reviewFight(plan.id)])
+        #expect(unfocused.attention.map(\.destination) == [.planActivity(plan.id)])
     }
 
     @Test("a single account recovery names its next action", arguments: [
-        (FightResult(status: .unconfirmed, kind: .regular), "核实作战结果"),
-        (FightResult(status: .unnecessary, reason: .navigationUnavailable, kind: .annihilation), "核实本周剿灭"),
-        (FightResult(status: .failed, reason: .missingRegularTarget), "设置常规目标"),
+        (FightResult(status: .unconfirmed, stage: "1-7", times: 6, reason: .interruptedBattle, kind: .regular), "1-7 · 已确认 6 次，上次中断"),
+        (FightResult(status: .unnecessary, reason: .navigationUnavailable, kind: .annihilation), FightStopReason.navigationUnavailable.recordedTitle),
+        (FightResult(status: .failed, reason: .missingRegularTarget), FightStopReason.missingRegularTarget.title),
     ])
     func singleRecoveryAction(result: FightResult, title: String) {
         let plan = AutomationPlan(name: "方案")
@@ -108,10 +108,10 @@ struct DashboardPresentationTests {
         progress.unconfirmed = result.status == .unconfirmed ? 1 : 0
         let value = snapshot([summary(plan, progress: progress)], current: plan.id)
         #expect(value.attention.map(\.title) == [title])
-        #expect(value.attention.first?.accountStep == item.step)
+        #expect(value.attention.first?.recovery == item)
     }
 
-    @Test("only an idle current round with remaining work appears once as resumable")
+    @Test("remaining work on another idle plan links to that plan without running it")
     func resumableRound() {
         let plan = AutomationPlan(name: "方案")
         var progress = emptyProgress()
@@ -123,11 +123,15 @@ struct DashboardPresentationTests {
         }
         #expect(items().isEmpty)
         progress.roundID = UUID()
-        #expect(items().map(\.destination) == [.resumePlan(plan.id)])
+        #expect(items().isEmpty)
+        let other = summary(.init(name: "其他方案"))
+        let unfocused = snapshot([summary(plan, progress: progress), other], current: other.id)
+        #expect(unfocused.attention.map(\.destination) == [.planActivity(plan.id)])
+        #expect(unfocused.attention.first?.title == "本轮剩余 2 项")
         #expect(items(running: true).isEmpty)
         progress.unconfirmed = 1
         progress.fightRecoveryItems = [recovery(for: plan, result: .init(status: .unconfirmed))]
-        #expect(items().map(\.destination) == [.reviewFight(plan.id)])
+        #expect(items().map(\.destination) == [.planActivity(plan.id)])
         progress.unconfirmed = 0
         progress.fightRecoveryItems.removeAll()
         progress.hasStarted = false

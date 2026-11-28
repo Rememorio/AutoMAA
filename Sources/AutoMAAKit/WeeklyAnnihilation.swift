@@ -66,10 +66,10 @@ public struct WeeklyAnnihilationState: Codable, Equatable, Sendable {
                        accountID: UUID, at date: Date = Date()) -> WeeklyAnnihilationStatus {
         guard configuration.enabled else { return .disabled }
         let week = GameWeek(client: client.kind, at: date)
-        if let entry = entry(clientID: client.id, accountID: accountID), entry.clientKind == client.kind {
-            // An interrupted battle cannot become safe to repeat merely because a week changed.
+        if let entry = entry(clientID: client.id, accountID: accountID),
+           entry.clientKind == client.kind, entry.weekStart == week.start {
             if entry.result.status == .unconfirmed { return .unconfirmed }
-            if entry.weekStart == week.start, entry.isComplete { return .completed }
+            if entry.isComplete { return .completed }
         }
         return week.hasReached(configuration.startDay) ? .pending : .notStarted
     }

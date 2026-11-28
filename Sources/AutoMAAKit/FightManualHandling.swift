@@ -1,13 +1,23 @@
 import Foundation
 
+private extension FightResult {
+    func matchesPhase(of result: FightResult) -> Bool {
+        var phase = self
+        // A task summary can acquire CLI drops after its phase checkpoint was saved.
+        phase.totalDrops = result.totalDrops
+        return phase == result
+    }
+}
+
 extension ExecutionState {
     public func canHandleRegularWithoutRetry(_ key: String, expected: FightResult) -> Bool {
         guard expected.status == .unconfirmed, expected.kind != .annihilation,
-              !FightStagePolicy.isAnnihilation(expected.stage ?? ""), fightResults?[key] == expected else { return false }
+              !FightStagePolicy.isAnnihilation(expected.stage ?? ""),
+              fightResults?[key]?.matchesPhase(of: expected) == true else { return false }
         if let progress = fightProgress?[key] {
-            return progress.regular == expected && !progress.isRegularManuallyHandled
+            return progress.regular?.matchesPhase(of: expected) == true && !progress.isRegularManuallyHandled
         }
-        return FightStagePolicy.regularStage(from: expected.stage ?? "", times: 1) != nil
+        return expected.kind == .regular || FightStagePolicy.regularStage(from: expected.stage ?? "", times: 1) != nil
     }
 
     public mutating func handleRegularWithoutRetry(_ step: WorkflowStep, expected: FightResult, at date: Date) throws {
@@ -15,8 +25,9 @@ extension ExecutionState {
             throw FightManualHandlingError.staleResult
         }
         var progress = fightProgress?[step.key] ?? FightProgress(regularStage: expected.stage ?? "")
-        progress.regular = expected
+        if progress.regular == nil { progress.regular = expected }
         progress.regularManuallyHandledAt = date
+        progress.regularSkipIsRoundScoped = true
         if fightProgress == nil { fightProgress = [:] }
         fightProgress?[step.key] = progress
         record(progress.handledRegularResult!, for: step.key, at: date)

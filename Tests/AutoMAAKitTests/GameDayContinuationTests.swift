@@ -41,8 +41,8 @@ struct GameDayContinuationTests {
         #expect(next.pendingItems.map(\.step.clientID) == [china.id, japan.id])
     }
 
-    @Test("an unresolved regular battle retains its exact target after the server resets")
-    func pendingFightSurvivesRefresh() {
+    @Test("a regular battle remains recoverable until its own server resets")
+    func pendingFightExpiresAtReset() {
         let japan = client(.yoStarJP, port: 65482)
         let step = WorkflowStep(planID: UUID(), clientID: japan.id, accountID: japan.accounts[0].id, task: .fight)
         var state = ExecutionState().forGameDays(of: [japan], at: evening)
@@ -52,9 +52,32 @@ struct GameDayContinuationTests {
         state.fightProgress = [step.key: progress]
         state.record(interrupted, for: step.key, at: evening)
         let nextDay = state.forGameDays(of: [japan], at: japanReset)
-        #expect(nextDay.needsFightConfirmation(step.key))
-        #expect(nextDay.fightProgress?[step.key]?.pendingStage == "1-7")
+        #expect(state.forGameDays(of: [japan], at: afterMidnight).needsFightConfirmation(step.key))
+        #expect(!nextDay.needsFightConfirmation(step.key))
+        #expect(nextDay.fightProgress?[step.key] == nil)
         #expect(!nextDay.isResolved(step.key))
+    }
+
+    @Test("daily and weekly uncertain phases expire independently at their server boundaries")
+    func dailyAndWeeklyScopes() {
+        let japan = client(.yoStarJP, port: 65482)
+        let step = WorkflowStep(planID: UUID(), clientID: japan.id, accountID: japan.accounts[0].id, task: .fight)
+        let monday = japanReset, tuesday = monday.addingTimeInterval(86_400)
+        var state = ExecutionState().forGameDays(of: [japan], at: monday)
+        let regular = FightResult(status: .unconfirmed, stage: "1-7", reason: .interruptedBattle)
+        let weekly = FightResult(status: .unconfirmed, stage: "Annihilation", reason: .interruptedBattle)
+        var progress = FightProgress(regularStage: "1-7")
+        progress.regular = regular
+        progress.annihilation = weekly
+        state.fightProgress = [step.key: progress]
+        state.record(regular, for: step.key, at: monday)
+        let next = state.forGameDays(of: [japan], at: tuesday)
+        #expect(next.fightResults?[step.key] == weekly)
+        #expect(next.fightProgress?[step.key]?.regular == nil)
+        #expect(next.fightProgress?[step.key]?.regularStage == "1-7")
+        let nextWeek = next.forGameDays(of: [japan], at: monday.addingTimeInterval(7 * 86_400))
+        #expect(nextWeek.fightResults?[step.key] == nil)
+        #expect(nextWeek.fightProgress?[step.key] == nil)
     }
 
     private func client(_ kind: ClientKind, port: Int) -> ClientConfiguration {

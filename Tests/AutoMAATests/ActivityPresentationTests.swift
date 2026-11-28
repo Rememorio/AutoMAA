@@ -9,7 +9,7 @@ struct ActivityPresentationTests {
     func recordedFightReason() {
         let result = FightResult(status: .unconfirmed, stage: "1-7", reason: .interruptedBattle)
         #expect(ActivityResultLine(result).title == "作战结果未确认（目标：1-7） · 作战中断")
-        #expect(result.description.contains("请检查游戏结果"))
+        #expect(result.description.contains("作战中断，未能确认最终结果"))
     }
 
     @Test("timeline context follows visible rows and distinct identities even when display names match")

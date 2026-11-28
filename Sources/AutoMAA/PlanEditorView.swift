@@ -94,12 +94,8 @@ struct PlanEditorView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if model.planRunState(planID: plan.id) == .configurationIncomplete,
-                   detailSection == .settings || progress.resumableRoundID == nil {
+                   detailSection == .settings || !progress.hasPendingWork {
                     Button("检查配置") { model.readinessRequest = PlanReadinessRequest(id: plan.id) }
-                        .buttonStyle(.link).fixedSize()
-                } else if detailSection == .settings, !model.isFightRecoveryBusy,
-                          let action = progress.blockingFightAction {
-                    Button(action) { model.reviewFight(in: plan.id) }
                         .buttonStyle(.link).fixedSize()
                 }
             }
@@ -223,7 +219,7 @@ struct PlanEditorView: View {
 
     private func selectInitialTask() {
         selectedTask = plan.stepOrder.first
-        detailSection = isCurrentPlanRunning ? .activity : .settings
+        detailSection = isCurrentPlanRunning || model.continuation(for: plan.id).hasPendingWork ? .activity : .settings
         applyDetailRequest()
     }
 

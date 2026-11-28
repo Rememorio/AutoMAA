@@ -27,7 +27,9 @@ struct DashboardFocusView: View {
                 DashboardIllustration().frame(width: 68, height: 68)
                 VStack(alignment: .leading, spacing: 7) {
                     planPicker(summary)
-                    Text(summary.scope).font(.callout).foregroundStyle(.secondary)
+                    Text(summary.progress.resumableRoundID == nil ? summary.scope
+                         : "\(summary.scope) · 本轮剩余 \(summary.progress.remainingCount) 项")
+                        .font(.callout).foregroundStyle(.secondary)
                     if let blocker {
                         Text(blocker).font(.callout).foregroundStyle(ActivityOutcome.blocked.color)
                             .fixedSize(horizontal: false, vertical: true)
@@ -40,7 +42,11 @@ struct DashboardFocusView: View {
                         model.readinessRequest = .init(id: summary.id)
                     }
                 }
-                PlanRunControl(summary: summary)
+                if summary.runState == .configurationIncomplete {
+                    ActionTextButton(title: "检查配置", symbol: "exclamationmark.circle", tint: .orange) {
+                        model.readinessRequest = .init(id: summary.id)
+                    }
+                }
             }
         } else {
             VStack(alignment: .leading, spacing: 8) {
@@ -88,21 +94,9 @@ struct DashboardFocusView: View {
             }
             Text(model.activeStatusMessage).font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 16) {
-                if maintenance {
-                    ActionTextButton(title: "查看维护", symbol: "arrow.right", help: "打开 MAA 环境设置，查看维护进度或取消更新") {
-                        controls.openOperation(in: model)
-                    }
-                } else {
-                    ActionTextButton(title: "查看运行", symbol: "arrow.right", help: "查看当前运行的过程与结果") {
-                        controls.openOperation(in: model)
-                    }
-                    ActionTextButton(title: "安全停止", symbol: "stop.fill", help: controls.stopHelp) {
-                        controls.stopWorkflow(in: model)
-                    }
-                    .disabled(!controls.canStop)
-                    .accessibilityLabel(controls.stopHelp)
-                }
+            ActionTextButton(title: maintenance ? "查看维护" : "查看运行", symbol: "arrow.right",
+                             help: maintenance ? "打开 MAA 环境设置，查看维护进度或取消更新" : "查看当前运行的过程与结果") {
+                controls.openOperation(in: model)
             }
         }
     }

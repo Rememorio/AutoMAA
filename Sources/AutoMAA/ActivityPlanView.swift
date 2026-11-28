@@ -51,19 +51,11 @@ struct PlanActivityView: View {
             VStack(alignment: .leading, spacing: 16) {
                 if progress.hasPendingWork {
                     HStack(alignment: .firstTextBaseline) {
-                        Text("需要处理").font(.headline).accessibilityAddTraits(.isHeader)
+                        Text("本轮剩余").font(.headline).accessibilityAddTraits(.isHeader)
                         Spacer(minLength: 8)
-                        if let roundID = progress.resumableRoundID {
-                            if runState == .configurationIncomplete {
-                                ActionTextButton(title: "检查配置", symbol: "exclamationmark.circle") {
-                                    model.readinessRequest = .init(id: planID)
-                                }
-                            } else {
-                                ActionTextButton(title: "继续本轮", symbol: "play.fill",
-                                                 help: model.runHelp(for: planID, request: .resume(roundID: roundID))) {
-                                    model.runPlan(planID, request: .resume(roundID: roundID))
-                                }
-                                .disabled(runState != .ready)
+                        if runState == .configurationIncomplete {
+                            ActionTextButton(title: "检查配置", symbol: "exclamationmark.circle") {
+                                model.readinessRequest = .init(id: planID)
                             }
                         }
                     }

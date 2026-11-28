@@ -7,6 +7,8 @@ struct WorkspaceRunControlState {
     let presentation: Presentation
     let canStart: Bool
     let startHelp: String
+    let canRestart: Bool
+    let restartHelp: String
     let canStop: Bool
     let stopHelp: String
 
@@ -29,16 +31,20 @@ struct WorkspaceRunControlState {
         } else {
             stopHelp = "没有正在运行的游戏任务"
         }
-        guard case let .plan(planID) = model.selection,
+        guard let planID = model.commandPlanID,
               let plan = model.configuration.plans.first(where: { $0.id == planID }) else {
-            presentation = hasGameWorkflow && model.selection != .overview ? .stop : .hidden
+            presentation = hasGameWorkflow ? .stop : .hidden
             canStart = false
             startHelp = "选择方案后运行"
+            canRestart = false
+            restartHelp = "选择方案后重新开始一轮"
             return
         }
         presentation = .plan
-        canStart = model.commandRunRequest == .newRound
-        let title = "运行新一轮 · \(plan.displayName)"
+        canStart = model.commandRunRequest != nil
+        canRestart = model.restartableRoundID != nil
+        restartHelp = "重新开始一轮 · \(plan.displayName)\n重新执行已启用的任务并重新计算次数和消耗额度。"
+        let title = "\(model.runTitle(for: planID)) · \(plan.displayName)"
         if canStart {
             startHelp = title + "\n" + model.runHelp(for: planID)
         } else if model.isMAAMaintenanceRunning {

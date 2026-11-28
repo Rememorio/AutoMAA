@@ -3,6 +3,7 @@ import Foundation
 public enum WorkflowRunRequest: Equatable, Sendable {
     case newRound
     case resume(roundID: UUID)
+    case restart(roundID: UUID)
 }
 
 public struct ExecutionRound: Codable, Equatable, Sendable, Identifiable {
@@ -31,14 +32,24 @@ extension ExecutionState {
         let prefix = "\(planID.uuidString)/"
         let fightKeys = Set(fightResults?.keys.map { $0 } ?? []).union(fightProgress?.keys.map { $0 } ?? [])
         let protected = Set(fightKeys.filter {
-            $0.hasPrefix(prefix) && (needsFightConfirmation($0) || fightProgress?[$0]?.isRegularManuallyHandled == true)
+            guard $0.hasPrefix(prefix) else { return false }
+            let progress = fightProgress?[$0]
+            return needsFightConfirmation($0) || progress?.annihilation?.status == .unconfirmed
+                || (progress?.isRegularManuallyHandled == true && progress?.regularSkipIsRoundScoped != true)
         })
         completedSteps = completedSteps.filter { !$0.hasPrefix(prefix) }
         fightResults = fightResults?.filter { !$0.key.hasPrefix(prefix) || protected.contains($0.key) }
         fightProgress = fightProgress?.filter { !$0.key.hasPrefix(prefix) || protected.contains($0.key) }
         for key in protected {
             guard var progress = fightProgress?[key] else { continue }
-            if progress.regular?.status != .unconfirmed, !progress.isRegularManuallyHandled { progress.regular = nil }
+            if progress.regularSkipIsRoundScoped == true {
+                progress.regular = nil
+                progress.regularSkipIsRoundScoped = nil
+                progress.regularManuallyHandledAt = nil
+                if let weekly = progress.annihilation, weekly.status == .unconfirmed { fightResults?[key] = weekly }
+            } else if progress.regular?.status != .unconfirmed, !progress.isRegularManuallyHandled {
+                progress.regular = nil
+            }
             if progress.annihilation?.status != .unconfirmed { progress.annihilation = nil }
             fightProgress?[key] = progress
         }

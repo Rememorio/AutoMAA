@@ -6,8 +6,8 @@ import Testing
 @MainActor
 @Suite("Dashboard run controls")
 struct DashboardRunControlsTests {
-    @Test("the card stops the identified workflow and disables stopping during cleanup")
-    func stopsWorkflowFromCard() throws {
+    @Test("the overview toolbar stops the identified workflow and disables stopping during cleanup")
+    func stopsWorkflowFromOverview() throws {
         let fixture = Fixture()
         defer { fixture.remove() }
         let lock = try ProcessLock(url: fixture.model.directories.lock)
@@ -20,7 +20,9 @@ struct DashboardRunControlsTests {
         fixture.model.reloadActivityHistory()
         let controls = WorkspaceRunControlState(model: fixture.model)
         #expect(!fixture.model.isMAAMaintenanceRunning)
+        #expect(controls.presentation == .plan)
         #expect(controls.canStop)
+        #expect(!controls.canRestart)
         #expect(!OperationCommandScope.maaEnvironment.canCancel(in: fixture.model))
         OperationCommandScope.maaEnvironment.cancel(in: fixture.model)
         #expect(!control.isStopRequested(for: identity))

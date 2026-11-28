@@ -228,7 +228,7 @@ struct ActivityHistoryRefreshTests {
         state.record(FightResult(status: .unconfirmed), for: step.key)
         try ExecutionStateStore(directories: directories).save(state)
         model.reloadActivityHistory()
-        #expect(model.runTitle(for: plan.id, request: .resume(roundID: round.id)) == "结果待确认")
+        #expect(model.runTitle(for: plan.id, request: .resume(roundID: round.id)) == "补跑未完成")
         #expect(model.continuation(for: plan.id).fightRecoveryItems.map(\.step) == [step])
         let last = LogEntry(level: .warning, message: "结果待确认", phase: .runningTask,
                             planID: plan.id, clientID: client.id, accountID: account.id, task: .fight)
@@ -240,7 +240,7 @@ struct ActivityHistoryRefreshTests {
         state.record(FightResult(status: .failed), for: step.key)
         try ExecutionStateStore(directories: directories).save(state)
         model.reloadActivityHistory()
-        #expect(model.runTitle(for: plan.id, request: .resume(roundID: round.id)) == "继续本轮")
+        #expect(model.runTitle(for: plan.id, request: .resume(roundID: round.id)) == "补跑未完成")
         state.record(FightResult(status: .completed, times: 1), for: step.key)
         try ExecutionStateStore(directories: directories).save(state)
         model.reloadActivityHistory()

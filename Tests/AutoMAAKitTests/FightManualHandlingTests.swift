@@ -30,15 +30,13 @@ final class FightManualHandlingTests: XCTestCase {
         XCTAssertNotEqual(first, second)
         XCTAssertThrowsError(try store.handleRegularWithoutRetry(first, clients: [client], at: today))
 
-        let nextDay = try review(at: tomorrow)
-        XCTAssertNotEqual(second, nextDay)
+        XCTAssertTrue(PlanContinuation(configuration: configuration, planID: plan.id, state: state,
+                                      history: [], now: tomorrow).fightRecoveryItems.isEmpty)
         XCTAssertThrowsError(try store.handleRegularWithoutRetry(second, clients: [client], at: tomorrow))
         XCTAssertTrue(try store.loadForExecution().needsFightConfirmation(step.key))
-        let handled = try store.handleRegularWithoutRetry(nextDay, clients: [client], at: tomorrow)
-        XCTAssertTrue(handled.fightProgress?[step.key]?.isRegularManuallyHandled == true)
     }
 
-    func testHandlingPreservesEvidenceWithoutSuccessAndIsScopedToTheDayAndStep() throws {
+    func testHandlingPreservesEvidenceWithoutSuccessAndIsScopedToTheRoundAndStep() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "fight-handling-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let store = ExecutionStateStore(directories: AppDirectories(root: root))
@@ -65,15 +63,16 @@ final class FightManualHandlingTests: XCTestCase {
         XCTAssertThrowsError(try store.handleRegularWithoutRetry(step, expected: result, clients: [client]))
         var nextRound = persisted
         nextRound.startRound(for: step.planID, at: Date())
-        XCTAssertTrue(nextRound.fightProgress?[step.key]?.isRegularManuallyHandled == true)
-        XCTAssertEqual(nextRound.fightProgress?[step.key]?.regular, result)
+        XCTAssertNil(nextRound.fightProgress?[step.key])
+        XCTAssertNil(nextRound.fightResults?[step.key])
+        XCTAssertTrue(nextRound.needsFightConfirmation(other.key))
         XCTAssertFalse(nextRound.completedSteps.contains(step.key))
         XCTAssertFalse(nextRound.needsFightConfirmation(step.key))
         try store.save(nextRound)
         let tomorrow = Date().addingTimeInterval(86_400)
         let nextDay = try store.loadForExecution().forGameDays(of: [client], at: tomorrow)
         XCTAssertNil(nextDay.fightResults?[step.key])
-        XCTAssertTrue(nextDay.needsFightConfirmation(other.key))
+        XCTAssertFalse(nextDay.needsFightConfirmation(other.key))
         XCTAssertThrowsError(try store.handleRegularWithoutRetry(step, expected: result, clients: [client], at: tomorrow))
     }
 
@@ -113,7 +112,50 @@ final class FightManualHandlingTests: XCTestCase {
         report.manuallyHandledSteps = 1
         XCTAssertEqual(report.runSummary?.completedSteps, 1)
         XCTAssertEqual(report.runSummary?.manuallyHandledSteps, 1)
-        XCTAssertTrue(report.runSummary?.completionDescription.contains("已人工处理") == true)
+        XCTAssertTrue(report.runSummary?.completionDescription.contains("已人工跳过") == true)
+    }
+
+    func testSummaryDropsDoNotHideRoundSkipOrRewriteThePhaseEvidence() throws {
+        let client = testClient
+        var plan = AutomationPlan.lightRoutine
+        plan.stepOrder = [.fight]
+        let step = WorkflowStep(planID: plan.id, clientID: client.id, accountID: client.accounts[0].id, task: .fight)
+        let now = Date()
+        var state = ExecutionState().forGameDays(of: [client], at: now)
+        let round = state.startRound(for: plan.id, at: now)
+        let phase = FightResult(status: .unconfirmed, stage: "1-7", reason: .interruptedBattle)
+        var summary = phase
+        summary.totalDrops = "测试素材 × 1"
+        var progress = FightProgress(regularStage: "1-7")
+        progress.regular = phase
+        state.fightProgress = [step.key: progress]
+        state.record(summary, for: step.key, at: now)
+        let continuation = PlanContinuation(configuration: .init(clients: [client], plans: [plan]),
+                                            planID: plan.id, state: state, history: [], now: now)
+        XCTAssertEqual(continuation.pending, 0)
+        XCTAssertEqual(continuation.remainingCount, 1)
+        XCTAssertEqual(continuation.resumableRoundID, round.id)
+        XCTAssertTrue(try XCTUnwrap(continuation.fightRecoveryItems.first).canHandleRegularWithoutRetry)
+        try state.handleRegularWithoutRetry(step, expected: summary, at: now)
+        XCTAssertEqual(state.fightProgress?[step.key]?.regular, phase)
+        XCTAssertNil(state.completedSteps.first)
+    }
+
+    func testUnknownLegacyMapNameCannotAuthorizeRepeatingTheCurrentGameStage() throws {
+        let client = testClient
+        let plan = AutomationPlan.lightRoutine
+        let step = WorkflowStep(planID: plan.id, clientID: client.id, accountID: client.accounts[0].id, task: .fight)
+        let now = Date()
+        var state = ExecutionState().forGameDays(of: [client], at: now)
+        state.startRound(for: plan.id, at: now)
+        let interrupted = FightResult(status: .unconfirmed, stage: "测试地图", kind: .regular)
+        state.record(interrupted, for: step.key, at: now)
+        let continuation = PlanContinuation(configuration: .init(clients: [client], plans: [plan]),
+                                            planID: plan.id, state: state, history: [], now: now)
+        let item = try XCTUnwrap(continuation.retryDecisionItems.first)
+        XCTAssertTrue(item.canHandleRegularWithoutRetry)
+        XCTAssertFalse(item.canRetrySafely)
+        XCTAssertTrue(item.retryStage.isEmpty)
     }
 
     func testStandaloneReviewIsNotARunAndRealRunsKeepTheirOriginalResults() throws {

@@ -21,9 +21,9 @@ public enum FightStopReason: String, Codable, Sendable {
         case .stageUnavailable: "无法进入目标关卡；请检查开放情况或更换关卡"
         case .missingRegularTarget: "未找到可用的常规关卡，尚未开始作战"
         case .unexpectedStage: "实际作战与已确认的常规目标不符；请检查游戏与 MAA 资源"
-        case .interruptedBattle: "作战被中断，结果未确认；请检查游戏结果"
+        case .interruptedBattle: "作战中断，未能确认最终结果"
         case .dropRecognitionFailed: "结算掉落未识别，作战次数待核实"
-        case .missingEvidence: "未取得有效作战结果；请检查游戏后重新尝试"
+        case .missingEvidence: "未取得完整的作战结果"
         case .commandFailed: "MAA 执行失败，具体原因未确认"
         }
     }
@@ -66,6 +66,8 @@ public struct FightResult: Codable, Equatable, Sendable {
     public var missingDropRuns: Int?
     public var fallbackFrom: String?
     public var failurePhase: FightFailurePhase?
+    public var retryBudget: FightRetryBudget?
+    public var interruptedBatchSize: Int?
 
     public init(status: FightResultStatus, stage: String? = nil, times: Int = 0,
                 reason: FightStopReason? = nil, totalDrops: String? = nil, kind: FightKind? = nil,
@@ -99,7 +101,7 @@ public struct FightResult: Codable, Equatable, Sendable {
         case .unnecessary: reason == .navigationUnavailable ? "本次跳过" : "无需作战"
         case .unconfirmed: "结果未确认"
         case .failed: "失败"
-        case .manuallyHandled: "已人工处理，今天不再重试"
+        case .manuallyHandled: "已人工跳过"
         }
         let count: String
         if times > 0 {
@@ -116,12 +118,78 @@ public struct FightResult: Codable, Equatable, Sendable {
     }
 }
 
+/// Counts for one regular stage in one round. A nil uncertainty bound reserves the entire remainder.
+public struct FightRetryBudget: Codable, Sendable, Equatable {
+    public private(set) var limit: Int?
+    public private(set) var confirmed: Int
+    private var uncertain: Int?
+
+    private init(limit: Int?, confirmed: Int, uncertain: Int?) {
+        self.limit = limit
+        self.confirmed = confirmed
+        self.uncertain = uncertain
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        limit = try fields.decodeIfPresent(Int.self, forKey: .limit)
+        confirmed = try fields.decode(Int.self, forKey: .confirmed)
+        uncertain = try fields.decodeIfPresent(Int.self, forKey: .uncertain)
+        guard confirmed >= 0, limit.map({ $0 >= 0 }) ?? true, uncertain.map({ $0 >= 0 }) ?? true else {
+            throw DecodingError.dataCorruptedError(forKey: .confirmed, in: fields, debugDescription: "作战补跑次数无效")
+        }
+    }
+
+    public var remaining: Int? { limit.map { max(0, $0 - confirmed) } }
+    public var safeRemaining: Int? { remaining.map { max(0, $0 - (uncertain ?? $0)) } }
+    public var requiresDecision: Bool { remaining != safeRemaining }
+
+    public static func prior(to result: FightResult?, configuration: FightConfiguration) -> Self {
+        let configuredLimit = configuration.usesCustomSettings ? configuration.times : nil
+        if var recorded = result?.retryBudget {
+            if let configuredLimit { recorded.limit = min(recorded.limit ?? configuredLimit, configuredLimit) }
+            return recorded
+        }
+        return Self(limit: configuredLimit, confirmed: max(0, result?.times ?? 0),
+                    uncertain: result?.status == .unconfirmed ? result?.interruptedBatchSize : 0)
+    }
+
+    /// Reserve everything this command could consume before sending it, so process death cannot renew the budget.
+    func dispatching(times: Int?) -> Self {
+        var next = self
+        next.reserve(times)
+        return next
+    }
+
+    func recording(_ result: FightResult, includingUncertain: Bool) -> Self {
+        var next = self
+        if includingUncertain, result.isResolved { next.uncertain = 0 }
+        next.confirmed = Self.add(confirmed, max(result.times, 0))
+        if result.status == .unconfirmed || (result.unrecognizedSettlements ?? 0) > 0 {
+            next.reserve(result.interruptedBatchSize)
+        }
+        return next
+    }
+
+    private mutating func reserve(_ count: Int?) {
+        guard let uncertain, let count else { self.uncertain = nil; return }
+        self.uncertain = Self.add(max(0, uncertain), max(0, count))
+    }
+
+    private static func add(_ lhs: Int, _ rhs: Int) -> Int {
+        let (sum, overflow) = lhs.addingReportingOverflow(rhs)
+        return overflow ? Int.max : sum
+    }
+}
+
 public struct FightProgress: Codable, Equatable, Sendable {
     public var regularStage: String
     public var annihilation: FightResult?
     public var regular: FightResult?
     public var fallbackStage: String?
     public var regularManuallyHandledAt: Date?
+    /// Older decisions without a scope were made for the whole game day.
+    public var regularSkipIsRoundScoped: Bool?
 
     public init(regularStage: String) { self.regularStage = regularStage }
 
@@ -344,9 +412,9 @@ struct FightObservation: Sendable {
         if hasWeeklyProgress, let limit, limit[0] >= limit[1] { weeklyLimit = true }
     }
 
-    func result(for command: CommandResult, configuredStage: String?) -> FightResult {
+    func result(for command: CommandResult, configuredStage: String?, cancelled: Bool = false) -> FightResult {
         let summary = MAAOutputSummaryParser.fightSummary(in: command.combinedOutput)
-        let interrupted = command.cancelled || command.timedOut || chainStopped || offline
+        let interrupted = cancelled || command.cancelled || command.timedOut || chainStopped || offline
             || StartupFailureClassifier.isGameOffline(command.combinedOutput)
         let confirmedWithoutDrops = missingDropRuns > 0 && chainCompleted && !chainFailed && !interrupted && !hasSettlementGap
             && command.exitCode == 0 && configuredStage.map(FightStagePolicy.isAnnihilation) != true && kind == .regular
@@ -355,10 +423,16 @@ struct FightObservation: Sendable {
         // An explicit annihilation command can conservatively require recovery even on older callbacks.
         let kind = kind ?? (configuredStage.map(FightStagePolicy.isAnnihilation) == true ? .annihilation : nil)
         func result(_ status: FightResultStatus, _ reason: FightStopReason? = nil) -> FightResult {
-            FightResult(status: status, stage: stage, times: count, reason: reason, totalDrops: summary?.totalDrops, kind: kind,
+            var value = FightResult(status: status, stage: stage, times: count, reason: reason, totalDrops: summary?.totalDrops, kind: kind,
                         unrecognizedSettlements: unrecognizedSettlements > 0 ? unrecognizedSettlements : nil,
                         failurePhase: status == .failed || status == .unconfirmed ? failurePhase : nil,
                         missingDropRuns: confirmedWithoutDrops ? missingDropRuns : nil)
+            if status == .unconfirmed, awaitingSettlement, !hasSettlementGap, missingDropRuns == 0,
+               let activeSeries, expectedFinished == count + activeSeries,
+               (summary?.times ?? 0) <= count + activeSeries {
+                value.interruptedBatchSize = activeSeries
+            }
+            return value
         }
         if interrupted || hasSettlementGap || (missingDropRuns > 0 && !confirmedWithoutDrops) {
             return result(.unconfirmed, .interruptedBattle)
@@ -469,7 +543,12 @@ public struct PlanContinuation: Equatable, Sendable {
     public var hasExpiredScope = false
     public var pendingItems: [PendingWorkflowItem] = []
     public var fightRecoveryItems: [FightRecoveryItem] = []
-    public var resumableRoundID: UUID? { hasStarted && pending > 0 ? roundID : nil }
+    private var currentDayUnconfirmed = 0
+    public var remainingCount: Int { pending + currentDayUnconfirmed }
+    public var resumableRoundID: UUID? { hasStarted && remainingCount > 0 ? roundID : nil }
+    public var retryDecisionItems: [FightRecoveryItem] {
+        fightRecoveryItems.filter { $0.belongsToCurrentDay && $0.requiresRetryDecision }
+    }
     public var hasPendingWork: Bool { resumableRoundID != nil || !fightRecoveryItems.isEmpty }
 
     public init(configuration: AppConfiguration, planID: UUID, state: ExecutionState, history: [LogEntry],
@@ -506,13 +585,15 @@ public struct PlanContinuation: Equatable, Sendable {
                             in: plan.fight, memory: stageMemory, clientID: client.id, accountID: account.id, progress: progress)
                     if needsReview { unconfirmed += 1 }
                     if includesDay {
+                        if needsReview { currentDayUnconfirmed += 1 }
                         hasStarted = hasStarted || result != nil || progress != nil
                         if progress?.isRegularManuallyHandled == true { manuallyHandled += 1 }
                         if state.isResolved(key) { resolved += 1 }
                     }
                     let weeklyStatus = weeklyAnnihilation.status(for: plan.fight.weeklyAnnihilation,
                                                                 client: client, accountID: account.id, at: now)
-                    if task != .fight || (!needsReview && (progress?.isRegularManuallyHandled != true || weeklyStatus == .pending)) {
+                    if task != .fight || (!needsReview && (progress?.isRegularManuallyHandled != true
+                        || progress?.regularSkipIsRoundScoped == true || weeklyStatus == .pending)) {
                         newRoundTasks += 1
                     }
                     let entry = weeklyAnnihilation.entry(clientID: client.id, accountID: account.id)
@@ -545,14 +626,29 @@ public struct PlanContinuation: Equatable, Sendable {
                             && weeklyAnnihilation.canConfirmComplete(client: client, accountID: account.id, at: now)
                         let needsAttention = needsReview || (includesDay && result?.status == .failed && !missingTargetResolved)
                         if let result = needsAttention ? result : canConfirm ? entry?.result : nil {
-                            let retryStage = FightProgress.needsAnnihilation(progress, weeklyStatus: weeklyStatus)
-                                ? "Annihilation" : progress?.pendingStage ?? ""
+                            let uncertainAnnihilation = needsReview && (progress?.annihilation?.status == .unconfirmed
+                                || result.kind == .annihilation || FightStagePolicy.isAnnihilation(result.stage ?? ""))
+                            let regular = progress?.regular ?? (uncertainAnnihilation ? nil : result)
+                            let budget: FightRetryBudget? = regular.flatMap { phase in
+                                guard !phase.isResolved, phase.kind != .annihilation,
+                                      !FightStagePolicy.isAnnihilation(phase.stage ?? "") else { return nil }
+                                return FightRetryBudget.prior(to: phase, configuration: plan.fight)
+                            }
+                            let dispatched = progress?.fallbackStage ?? progress?.regularStage ?? ""
+                            let regularStage = dispatched.isEmpty
+                                ? FightStagePolicy.regularStage(from: regular?.stage ?? "", times: 1) ?? "" : dispatched
+                            let retryStage = uncertainAnnihilation || FightProgress.needsAnnihilation(progress, weeklyStatus: weeklyStatus)
+                                ? "Annihilation" : regularStage
+                            let unknownTarget = regular?.status == .unconfirmed
+                                && (regular?.reason == .unexpectedStage || regularStage.isEmpty)
                             fightRecoveryItems.append(.init(
                                 step: step, result: result, roundID: round?.id, clientKind: client.kind,
                                 gameDayStart: GameDay.start(for: client.kind, at: now),
                                 weeklyAttempt: plan.fight.weeklyAnnihilation.enabled ? entry : nil,
                                 canConfirmWeeklyCompletion: canConfirm, retryStage: retryStage,
-                                canHandleRegularWithoutRetry: state.canHandleRegularWithoutRetry(key, expected: result)
+                                canHandleRegularWithoutRetry: state.canHandleRegularWithoutRetry(key, expected: result),
+                                retryBudget: budget, hasUncertainAnnihilation: uncertainAnnihilation,
+                                hasUncertainTarget: unknownTarget, belongsToCurrentDay: includesDay
                             ))
                         }
                     }
@@ -604,6 +700,20 @@ public struct FightRecoveryItem: Equatable, Identifiable, Sendable {
     public let canConfirmWeeklyCompletion: Bool
     public let retryStage: String
     public let canHandleRegularWithoutRetry: Bool
+    public var retryBudget: FightRetryBudget?
+    public var hasUncertainAnnihilation = false
+    public var hasUncertainTarget = false
+    public var belongsToCurrentDay = true
+
+    public var requiresRetryDecision: Bool {
+        hasUncertainAnnihilation || hasUncertainTarget || retryBudget?.requiresDecision == true
+    }
+
+    public var canRetrySafely: Bool {
+        guard !hasUncertainAnnihilation, !hasUncertainTarget else { return false }
+        guard let retryBudget, retryBudget.requiresDecision else { return true }
+        return (retryBudget.safeRemaining ?? 0) > 0
+    }
 
     public var id: String { step.key }
     func matches(_ state: ExecutionState, client: ClientConfiguration, at date: Date) -> Bool {

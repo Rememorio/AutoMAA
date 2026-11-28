@@ -69,17 +69,12 @@ struct DashboardPlanSummary: Identifiable {
 }
 
 struct DashboardAttentionItem: Identifiable, Equatable {
-    enum Destination: Equatable { case reviewFight(UUID), resumePlan(UUID), readiness(UUID), schedule(UUID) }
+    enum Destination: Equatable { case planActivity(UUID), readiness(UUID), schedule(UUID) }
     let id: String
     let title: String
     let detail: String
     let destination: Destination
-    var accountStep: WorkflowStep?
-
-    var isResumable: Bool {
-        if case .resumePlan = destination { return true }
-        return false
-    }
+    var recovery: FightRecoveryItem?
 }
 
 private extension ReadinessIssue {
@@ -128,15 +123,13 @@ struct DashboardSnapshot {
         let history = ActivityHistory.sessions(from: entries).filter { !(isRunning && activeRunID != nil && $0.runID == activeRunID) }
         recentRuns = Array(ActivityHistoryGroup.groups(history).filter { $0.latest.planID != nil }.prefix(3))
         let onboarding = !hasClients && recentRuns.isEmpty && !isRunning
-        let reviewInFocus = !isRunning && focusedPlan?.runState == .ready
-            && focusedPlan?.progress.blockingFightAction != nil ? focusedPlan?.id : nil
-        attention = Self.attentionItems(plans, reviewInFocus: reviewInFocus, isRunning: isRunning).filter { item in
+        attention = Self.attentionItems(plans, focusedID: focusedPlan?.id, isRunning: isRunning).filter { item in
             if onboarding, case .readiness = item.destination { return false }
             return item.id != blocker?.dashboardID
         }
     }
 
-    private static func attentionItems(_ plans: [DashboardPlanSummary], reviewInFocus: UUID?,
+    private static func attentionItems(_ plans: [DashboardPlanSummary], focusedID: UUID?,
                                        isRunning: Bool) -> [DashboardAttentionItem] {
         var results: [DashboardAttentionItem] = []
         var configuration: [DashboardAttentionItem] = []
@@ -145,22 +138,14 @@ struct DashboardSnapshot {
         for summary in plans {
             let progress = summary.progress
             let recovery = progress.fightRecoveryItems
-            if !isRunning, summary.id != reviewInFocus,
-               summary.runState == .ready || summary.runState == .configurationIncomplete,
+            if !isRunning, summary.runState == .ready || summary.runState == .configurationIncomplete,
                !recovery.isEmpty {
                 let single = recovery.count == 1 ? recovery[0] : nil
-                let title = if let single {
-                    single.actionTitle(in: summary.plan.fight)
-                } else {
-                    "\(recovery.count) 项作战待处理"
-                }
-                results.append(.init(id: "result/\(summary.id)",
-                    title: title,
-                    detail: summary.plan.displayName, destination: .reviewFight(summary.id),
-                    accountStep: single?.step))
-            } else if !isRunning, summary.runState == .ready, progress.resumableRoundID != nil {
-                results.append(.init(id: "resume/\(summary.id)", title: "本轮还有 \(progress.pending) 项可继续",
-                    detail: summary.plan.displayName, destination: .resumePlan(summary.id)))
+                results.append(.init(id: "result/\(summary.id)", title: single?.fightSummary ?? "\(recovery.count) 项作战未完成",
+                    detail: summary.plan.displayName, destination: .planActivity(summary.id), recovery: single))
+            } else if !isRunning, summary.id != focusedID, summary.runState == .ready, progress.resumableRoundID != nil {
+                results.append(.init(id: "resume/\(summary.id)", title: "本轮剩余 \(progress.remainingCount) 项",
+                    detail: summary.plan.displayName, destination: .planActivity(summary.id)))
             }
             for issue in summary.readiness.directIssues + summary.readiness.externalBlockers where issue.severity == .error {
                 let key = issue.dashboardID

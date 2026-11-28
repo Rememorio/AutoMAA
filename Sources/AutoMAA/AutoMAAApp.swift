@@ -97,6 +97,8 @@ private struct AutoMAACommands: Commands {
             Button(runCommandTitle) { model.runSelectedPlan() }
                 .keyboardShortcut("r", modifiers: [.command])
                 .disabled(operationScope != .workspace || model.commandRunRequest == nil)
+            Button("重新开始一轮…") { model.requestNewRound() }
+                .disabled(operationScope != .workspace || model.restartableRoundID == nil)
             Button(operationScope.cancelTitle) { operationScope.cancel(in: model) }
                 .keyboardShortcut(".", modifiers: [.command])
                 .disabled(!operationScope.canCancel(in: model))
@@ -116,7 +118,7 @@ private struct AutoMAACommands: Commands {
 
     private var hasWorkspaceSheet: Bool {
         model.entityEditor != nil || model.readinessRequest != nil || model.arrangementRequest != nil
-            || model.updateDetailsRequest != nil || model.fightRecoveryDestination != nil
+            || model.updateDetailsRequest != nil || model.fightRecoveryDestination != nil || model.restartPrompt != nil
     }
 
     private var operationScope: OperationCommandScope {
@@ -126,10 +128,10 @@ private struct AutoMAACommands: Commands {
     }
 
     private var runCommandTitle: String {
-        guard let planID = model.commandPlanID, let request = model.commandRunRequest else {
+        guard let planID = model.commandPlanID else {
             return "运行新一轮"
         }
-        return model.runTitle(for: planID, request: request)
+        return model.runTitle(for: planID)
     }
 
     private func showSettings(_ section: SettingsSection) {

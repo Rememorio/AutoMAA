@@ -2,10 +2,9 @@ import AutoMAAKit
 import SwiftUI
 
 extension PlanContinuation {
-    var fightReviewAction: String? {
-        if unconfirmed > 0 { return "核实作战" }
-        if !fightRecoveryItems.isEmpty { return "处理作战" }
-        return nil
+    var preferredRunRequest: WorkflowRunRequest? {
+        if let resumableRoundID { return .resume(roundID: resumableRoundID) }
+        return newRoundTasks > 0 ? .newRound : nil
     }
 }
 

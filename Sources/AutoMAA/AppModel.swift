@@ -152,6 +152,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var configurationSaveError: String?
     @Published var arrangementRequest: PlanArrangementRequest?
     @Published var readinessRequest: PlanReadinessRequest?
+    @Published var restartPrompt: RoundRestartPrompt?
     @Published var installedPlanIDs: Set<UUID>
     @Published private(set) var fightStageMemory: FightStageMemory
     @Published private(set) var weeklyAnnihilation: WeeklyAnnihilationState
@@ -551,12 +552,14 @@ final class AppModel: ObservableObject {
                          now: date ?? currentDate, roundID: roundID)
     }
 
-    func runTitle(for planID: UUID, request: WorkflowRunRequest = .newRound) -> String {
-        guard case let .resume(roundID) = request else { return "运行新一轮" }
-        let state = continuation(for: planID, roundID: roundID)
-        if state.hasExpiredScope, state.pending == 0, state.unconfirmed == 0 { return "本轮续跑已结束" }
-        if state.pending == 0 { return state.unconfirmed > 0 ? "结果待确认" : state.completionTitle }
-        return "继续本轮"
+    func runTitle(for planID: UUID, request: WorkflowRunRequest? = nil) -> String {
+        let progress = continuation(for: planID)
+        switch request ?? progress.preferredRunRequest {
+        case let .resume(roundID):
+            if progress.resumableRoundID == roundID { return "补跑未完成" }
+            return progress.hasExpiredScope ? "本轮已结束" : progress.completionTitle
+        default: return "运行新一轮"
+        }
     }
 
     func pendingWorkContext(_ step: WorkflowStep) -> String {
@@ -565,20 +568,12 @@ final class AppModel: ObservableObject {
         return "\(client.displayName) / \(account.displayName)"
     }
 
-    func runHelp(for planID: UUID, request: WorkflowRunRequest = .newRound) -> String {
-        let progress: PlanContinuation
-        switch request {
-        case .newRound:
-            progress = continuation(for: planID)
-            return "开启新一轮，执行 \(progress.newRoundTasks) 项任务；未确认的作战会保留。作战次数和用药额度每轮重新计算。"
-        case let .resume(roundID):
-            progress = continuation(for: planID, roundID: roundID)
+    func runHelp(for planID: UUID, request: WorkflowRunRequest? = nil) -> String {
+        let progress = continuation(for: planID)
+        if case .resume = request ?? progress.preferredRunRequest {
+            return "补跑本轮剩余的 \(progress.remainingCount) 项任务。作战只用现有理智。"
         }
-        let scope = "继续本轮剩余的 \(progress.pending) 项任务"
-        if progress.unconfirmed > 0 {
-            return "\(scope)；另有 \(progress.unconfirmed) 项待核实作战会保留"
-        }
-        return scope
+        return "开启新一轮，按方案重新计算次数和消耗额度。"
     }
 
     var isFightRecoveryBusy: Bool { isWorkflowRunning || applicationUpdateState.blocksWorkflow }
@@ -593,15 +588,27 @@ final class AppModel: ObservableObject {
         }
         do {
             executionState = try executionStateStore.handleRegularWithoutRetry(item, clients: configuration.clients)
-            historyStore.append(LogEntry(level: .info, message: "已人工处理：今天不再重试本方案的常规作战；原始结果仍未确认",
+            historyStore.append(LogEntry(level: .info, message: "本轮不补该账号的常规作战，保留原始结果",
                                          manualFightDecision: true, planID: item.step.planID,
                                          clientID: item.step.clientID, accountID: item.step.accountID, task: .fight,
                                          fightResult: executionState.fightResults?[item.step.key], roundID: item.roundID))
             reloadActivityHistory()
-            showFeedback("已记录：该账号今天不再重试本方案的常规作战")
+            showFeedback("该账号本轮不再补打常规作战")
         } catch {
             showFeedback("处理结果未保存：\(error.localizedDescription)", tone: .error)
         }
+    }
+
+    func omitFromRetryReview(_ item: FightRecoveryItem, review: FightRetryReview) {
+        guard review.items.contains(item) else { return }
+        handleRegularFightWithoutRetry(item)
+        let current = continuation(for: review.planID)
+        guard current.resumableRoundID == review.roundID, !current.retryDecisionItems.isEmpty else {
+            fightRecoveryDestination = nil
+            return
+        }
+        fightRecoveryDestination = .supplement(.init(planID: review.planID, roundID: review.roundID,
+                                                     items: current.retryDecisionItems))
     }
 
     func confirmWeeklyAnnihilation(_ item: FightRecoveryItem) {
@@ -644,45 +651,36 @@ final class AppModel: ObservableObject {
         runPlan(item.step.planID, request: request, reviewedFight: item)
     }
 
-    func fightRetryHint(_ step: WorkflowStep) -> String {
-        if continuation(for: step.planID).fightRecoveryItems.first(where: { $0.step == step })?.retryStage == "Annihilation" {
-            if executionState.fightProgress?[step.key]?.regular?.status == .unconfirmed {
-                return "该账号的剿灭和本方案的常规作战均有待确认结果。请先检查游戏；重跑会再次执行未确认阶段，常规作战仍使用本方案的消耗设置。"
-            }
-            return "将再次尝试剿灭，只使用自然理智；尚未完成的常规阶段使用本方案的消耗设置。已完成阶段保留。"
-        }
-        if let progress = executionState.fightProgress?[step.key] {
-            if progress.canReselectRegularStage {
-                return "上次选关失败且未开战。可以先在方案中修改关卡或兜底设置，重跑将采用当前设置；已完成的剿灭会保留。"
-            }
-            let stage = progress.pendingStage
-            if progress.fallbackStage == nil,
-               FightStagePolicy.regularStage(from: stage, times: 1) == nil,
-               let plan = configuration.plans.first(where: { $0.id == step.planID }),
-               FightStagePolicy.requiresExplicitRegularStage(in: plan.fight, progress: progress),
-               case let .value(target) = FightStagePolicy.resolve(plan.fight, memory: fightStageMemory,
-                    clientID: step.clientID, accountID: step.accountID, progress: progress) {
-                return "旧记录没有有效的常规目标，本次将明确选择 \(target)。已完成阶段保留；未确认阶段可能已消耗理智或道具，请先检查游戏。"
-            }
-            let target = stage.isEmpty ? "游戏当前/上次关卡" : stage
-            return "将重跑上次保留的目标：\(target)。已完成阶段保留；未确认阶段可能已消耗理智或道具，请先检查游戏。"
-        }
-        return "已完成阶段保留。未确认阶段可能已消耗理智或道具，请先检查游戏；重跑会再次执行该阶段。"
-    }
-
-    func runPlan(_ planID: UUID, request: WorkflowRunRequest = .newRound, reviewedFight: FightRecoveryItem? = nil) {
+    func runPlan(_ planID: UUID, request: WorkflowRunRequest? = nil, reviewedFight: FightRecoveryItem? = nil,
+                 decision: FightRetryReview? = nil, includedSteps: Set<WorkflowStep> = []) {
+        let intended = request ?? continuation(for: planID).preferredRunRequest
         reloadActivityHistory()
-        if case let .resume(roundID) = request, reviewedFight == nil,
-           continuation(for: planID, roundID: roundID).resumableRoundID != roundID {
-            showFeedback("这轮已没有可以继续的任务")
-            return
-        }
-        selectCurrentPlan(planID)
+        let remaining = continuation(for: planID)
+        guard let request = intended else { return }
         let issues = readinessIssues(for: planID)
         guard canRun(planID: planID) else {
             showFeedback(issues.first(where: { $0.severity == .error })?.message ?? "当前方案无法运行", tone: .error)
             return
         }
+        var authorized: [FightRecoveryItem] = []
+        if case let .resume(roundID) = request, reviewedFight == nil {
+            guard remaining.resumableRoundID == roundID else {
+                showFeedback("本轮已结束或剩余任务已变化")
+                return
+            }
+            let current = FightRetryReview(planID: planID, roundID: roundID, items: remaining.retryDecisionItems)
+            if let decision {
+                guard current == decision else {
+                    showFeedback("本轮作战已变化，请重新选择补跑范围")
+                    return
+                }
+                authorized = current.items.filter { includedSteps.contains($0.step) }
+            } else if !current.items.isEmpty {
+                fightRecoveryDestination = .supplement(current)
+                return
+            }
+        }
+        selectCurrentPlan(planID)
         guard saveNow(showConfirmation: false) else { return }
         isRunning = true
         isCancellingRun = false
@@ -710,7 +708,7 @@ final class AppModel: ObservableObject {
             self?.consume(event)
         }
         workflowTask = Task { [weak self] in
-            let report = await runner.run(snapshot, planID: planID, request: request, reviewedFight: reviewedFight)
+            let report = await runner.run(snapshot, planID: planID, request: request, reviewedFight: reviewedFight, includingUncertainFights: authorized)
             guard let self else { return }
             self.lastReport = report
             let completedRunID = self.runningRunID
@@ -731,7 +729,9 @@ final class AppModel: ObservableObject {
 
     var commandPlanID: UUID? {
         switch selection {
-        case .overview: return currentPlanID
+        case .overview:
+            if isWorkflowRunning { return activePlanID }
+            return configuration.plans.first(where: { $0.id == currentPlanID })?.id ?? configuration.plans.first?.id
         case let .plan(id): return id
         case .activity, .client, .clients, .account: return nil
         }
@@ -744,7 +744,29 @@ final class AppModel: ObservableObject {
 
     var commandRunRequest: WorkflowRunRequest? {
         guard let planID = commandPlanID, canRun(planID: planID) else { return nil }
-        return continuation(for: planID).newRoundTasks > 0 ? .newRound : nil
+        return continuation(for: planID).preferredRunRequest
+    }
+
+    var restartableRoundID: UUID? {
+        guard let planID = commandPlanID, canRun(planID: planID) else { return nil }
+        let progress = continuation(for: planID)
+        return progress.newRoundTasks > 0 ? progress.resumableRoundID : nil
+    }
+
+    func requestNewRound() {
+        guard let roundID = restartableRoundID,
+              let plan = configuration.plans.first(where: { $0.id == commandPlanID }) else { return }
+        restartPrompt = RoundRestartPrompt(planID: plan.id, planName: plan.displayName, roundID: roundID)
+    }
+
+    func confirmNewRound(_ prompt: RoundRestartPrompt) {
+        restartPrompt = nil
+        reloadActivityHistory()
+        guard commandPlanID == prompt.planID, restartableRoundID == prompt.roundID else {
+            showFeedback("方案或轮次已变化，请重新查看")
+            return
+        }
+        runPlan(prompt.planID, request: .restart(roundID: prompt.roundID))
     }
 
     func hotUpdate() {
@@ -1613,28 +1635,12 @@ final class AppModel: ObservableObject {
         selection = .plan(planID)
     }
 
-    func reviewFight(in planID: UUID) {
-        reloadActivityHistory()
-        let items = continuation(for: planID).fightRecoveryItems
-        if items.count == 1, let item = items.first {
-            presentFightRecovery(item)
-        } else if !items.isEmpty {
-            showPlanActivity(planID)
-        } else {
-            showFeedback("当前方案已没有需要处理的作战")
-        }
-    }
-
     func reviewFight(_ item: FightRecoveryItem) {
         reloadActivityHistory()
         guard continuation(for: item.step.planID).fightRecoveryItems.contains(item) else {
             showFeedback("作战状态已变化，请重新核实结果")
             return
         }
-        presentFightRecovery(item)
-    }
-
-    private func presentFightRecovery(_ item: FightRecoveryItem) {
         guard !isFightRecoveryBusy else {
             showFeedback("运行或更新结束后可处理作战")
             return
