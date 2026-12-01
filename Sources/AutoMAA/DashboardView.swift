@@ -37,16 +37,15 @@ struct DashboardView: View {
                     let context = model.pendingWorkContext(recovery.step)
                     let focused = recovery.step.planID == focusedID
                     VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 4) {
-                            if focused {
-                                Text(item.detail)
-                            } else {
-                                Button(item.detail) { model.showTaskRecord(for: recovery.step.planID, focusing: recovery.step) }
-                                    .buttonStyle(.link).help("查看该账号的作战进度")
+                        HStack(spacing: 8) {
+                            Text("\(item.detail) · \(context)")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                            ActionIconButton(title: "查看\(context)的作战记录", symbol: "clock.arrow.circlepath") {
+                                model.showTaskRecord(for: recovery.step.planID, focusing: recovery.step)
                             }
-                            Text("· \(context)")
                         }
-                        .font(.caption).foregroundStyle(.secondary)
                         FightRecoveryRow(item: recovery, context: context, showsResumeGuidance: focused)
                     }
                     .padding(.vertical, 7)
@@ -54,7 +53,7 @@ struct DashboardView: View {
                     let account = item.recovery.map { model.pendingWorkContext($0.step) }
                     let detail = [account, item.title].compactMap { $0 }.joined(separator: " · ")
                     DashboardSummaryRow(title: item.detail, detail: Text(detail), outcome: nil,
-                                        help: "查看「\(item.detail)」的任务进度") { open(item) }
+                                        help: "查看「\(item.detail)」的运行记录") { open(item) }
                 } else {
                     DashboardSummaryRow(title: item.title, detail: Text(item.detail), outcome: .awaitingReview,
                                         help: item.title) { open(item) }
@@ -64,17 +63,11 @@ struct DashboardView: View {
     }
 
     private func nextSchedule(_ plan: DashboardPlanSummary, at date: Date) -> some View {
-        Button { model.showArrangement(for: plan.id, opensAtSchedule: true) } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "calendar").accessibilityHidden(true)
-                Text("下次定时")
-                Text(plan.schedule.title(relativeTo: date)).monospacedDigit().foregroundStyle(.primary)
-                Text(plan.plan.displayName).lineLimit(2)
-                Image(systemName: "chevron.right").font(.caption2).accessibilityHidden(true)
-            }
-            .font(.callout).foregroundStyle(.secondary).contentShape(Rectangle())
+        DashboardSummaryRow(title: "下次定时 · \(plan.schedule.title(relativeTo: date))",
+                            detail: Text(plan.plan.displayName), outcome: nil, symbol: "calendar",
+                            help: "查看「\(plan.plan.displayName)」的定时设置") {
+            model.showArrangement(for: plan.id, opensAtSchedule: true)
         }
-        .buttonStyle(.plain).help("查看方案定时设置")
     }
 
     private func recentActivity(_ sessions: [ActivityHistoryGroup]) -> some View {
@@ -129,6 +122,7 @@ private struct DashboardSummaryRow: View {
     let title: String
     let detail: Text
     let outcome: ActivityOutcome?
+    var symbol: String = "checklist"
     let help: String
     let open: () -> Void
     @State private var isHovered = false
@@ -136,7 +130,7 @@ private struct DashboardSummaryRow: View {
     var body: some View {
         Button(action: open) {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: outcome?.symbol ?? "checklist")
+                Image(systemName: outcome?.symbol ?? symbol)
                     .font(.system(size: 13))
                     .foregroundStyle(outcome?.color ?? .secondary)
                     .frame(width: 18, height: 16)

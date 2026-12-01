@@ -15,7 +15,7 @@ struct DashboardFocusView: View {
                 DashboardIllustration().frame(width: 72, height: 72)
                 VStack(alignment: .leading, spacing: 8) {
                     Text("选择要运行的游戏客户端").font(.title3.weight(.semibold))
-                    Button("添加客户端…") {
+                    ActionTextButton(title: "添加客户端…", symbol: "plus", tint: .maaAction) {
                         model.selection = .clients
                         model.entityEditor = .newClient
                     }
@@ -28,7 +28,7 @@ struct DashboardFocusView: View {
                 VStack(alignment: .leading, spacing: 7) {
                     planPicker(summary)
                     Text(summary.progress.resumableRoundID == nil ? summary.scope
-                         : "\(summary.scope) · 本轮剩余 \(summary.progress.remainingCount) 项")
+                         : "\(summary.scope) · 还剩 \(summary.progress.remainingCount) 项任务")
                         .font(.callout).foregroundStyle(.secondary)
                     if let blocker {
                         Text(blocker).font(.callout).foregroundStyle(ActivityOutcome.blocked.color)
@@ -51,7 +51,9 @@ struct DashboardFocusView: View {
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 Text("创建日常方案").font(.title3.weight(.semibold))
-                Button("使用轻量日常模板") { model.addPlan(.lightRoutine) }
+                ActionTextButton(title: "使用轻量日常模板", symbol: "plus", tint: .maaAction) {
+                    model.addPlan(.lightRoutine)
+                }
             }
         }
     }

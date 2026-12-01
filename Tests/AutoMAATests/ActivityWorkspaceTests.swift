@@ -32,6 +32,29 @@ struct ActivityWorkspaceTests {
         #expect(model.activityNavigationRequest == nil)
     }
 
+    @Test("only the actively executing task opens the live log")
+    @MainActor
+    func taskStatusChoosesTheOwningRecordOrLiveLog() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "automaa-task-record-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = makeModel(root: root)
+        let plan = model.configuration.plans[0], client = model.configuration.clients[0]
+        let accountID = client.accounts[0].id
+        var state = ExecutionState(dateKey: ExecutionStateStore.todayKey)
+        let round = state.startRound(for: plan.id, at: Date())
+        try ExecutionStateStore(directories: model.directories).save(state)
+        try withExtendedLifetime(ProcessLock(url: model.directories.lock)) {
+            HistoryStore(directories: model.directories).append(.init(level: .info, message: "正在执行基建",
+                runID: UUID(), phase: .runningTask, planID: plan.id, clientID: client.id, accountID: accountID,
+                task: .infrast, roundID: round.id))
+            model.reloadActivityHistory()
+            model.showTaskRecord(for: plan.id, task: .infrast)
+            #expect(model.selection == .activity && model.activitySelection == .plan(plan.id))
+            model.showTaskRecord(for: plan.id, task: .fight)
+            #expect(model.activitySelection == .task(.init(planID: plan.id, roundID: round.id, task: .fight, focusedStep: nil)))
+        }
+    }
+
     @Test("a local run starts without an old identity, adopts its first event and clears its identity on completion", arguments: [false, true])
     @MainActor
     func localRunIdentityFollowsItsOwnEvents(maintenance: Bool) async throws {

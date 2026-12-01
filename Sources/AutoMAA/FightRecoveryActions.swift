@@ -60,25 +60,36 @@ struct FightRecoveryRow: View {
         let progress = model.continuation(for: item.step.planID)
         let sameRound = item.roundID != nil && progress.resumableRoundID == item.roundID && item.belongsToCurrentDay
         let canChooseStage = item.result.reason == .missingRegularTarget || model.canOpenFightStageSettings(for: item.step)
+        let canSkip = sameRound && item.canHandleRegularWithoutRetry
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text(item.fightSummary).font(.callout).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                if canChooseStage {
-                    Button("选择关卡…") { model.reviewFight(item) }
-                        .buttonStyle(.link).disabled(model.isFightRecoveryBusy)
-                }
-                if item.canConfirmWeeklyCompletion { WeeklyRewardAction(item: item, context: context) }
-                if sameRound && item.canHandleRegularWithoutRetry {
-                    ActionIconMenu(title: "作战操作 · \(context)") {
-                        Button("这次跳过常规作战") { model.handleRegularFightWithoutRetry(item) }
-                    }.disabled(model.isFightRecoveryBusy)
+            Text(item.fightSummary).font(.callout).fixedSize(horizontal: false, vertical: true)
+            if canChooseStage || item.canConfirmWeeklyCompletion || canSkip {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 14) { actions(canChooseStage: canChooseStage, canSkip: canSkip) }
+                    VStack(alignment: .leading, spacing: 0) { actions(canChooseStage: canChooseStage, canSkip: canSkip) }
                 }
             }
             if showsResumeGuidance, sameRound, !model.isFightRecoveryBusy, model.canRun(planID: item.step.planID),
                let hint = progress.supplementGuidance {
                 Text(hint).font(.caption).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func actions(canChooseStage: Bool, canSkip: Bool) -> some View {
+        if canChooseStage {
+            ActionTextButton(title: "设置关卡…", symbol: "pencil", help: "设置\(context)的常规作战关卡") {
+                model.reviewFight(item)
+            }
+            .disabled(model.isFightRecoveryBusy)
+        }
+        if item.canConfirmWeeklyCompletion {
+            WeeklyRewardAction(item: item, context: context)
+        }
+        if canSkip {
+            FightRecoveryMenu(context: context) { model.handleRegularFightWithoutRetry(item) }
+                .disabled(model.isFightRecoveryBusy)
         }
     }
 }
@@ -89,9 +100,21 @@ struct WeeklyRewardAction: View {
     let context: String
 
     var body: some View {
-        Button("标记本周已打满…") { model.reviewFight(item, weeklyReward: true) }
-            .buttonStyle(.link).disabled(model.isFightRecoveryBusy)
-            .help("查看如何确认\(context)的本周剿灭奖励")
+        ActionTextButton(title: "标记本周已打满…", symbol: "checkmark.circle", help: "确认\(context)的本周剿灭奖励已打满") {
+            model.reviewFight(item, weeklyReward: true)
+        }
+        .disabled(model.isFightRecoveryBusy)
+    }
+}
+
+private struct FightRecoveryMenu: View {
+    let context: String
+    let skip: () -> Void
+
+    var body: some View {
+        ActionIconMenu(title: "更多作战操作 · \(context)") {
+            Button("这次跳过常规作战", action: skip)
+        }
     }
 }
 
@@ -133,8 +156,7 @@ struct FightRetrySelectionView: View {
                                 Text(item.fightSummary).font(.callout)
                                 Text(item.retryDecisionDetail).font(.caption).foregroundStyle(.secondary)
                                 if item.canHandleRegularWithoutRetry {
-                                    ActionTextButton(title: "这次跳过常规作战", symbol: "forward.end",
-                                                     help: "这次略过该账号的常规作战") {
+                                    FightRecoveryMenu(context: model.pendingWorkContext(item.step)) {
                                         included.remove(item.step)
                                         model.omitFromRetryReview(item, review: review)
                                     }

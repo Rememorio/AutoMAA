@@ -2,12 +2,36 @@ import SwiftUI
 
 struct SidebarOperationStatus: View {
     @EnvironmentObject private var model: AppModel
+    @State private var isHovered = false
 
     var body: some View {
+        Button {
+            model.showCurrentActivity()
+        } label: {
+            statusLabel
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help("\(destination) · \(model.activeStatusMessage)")
+        .accessibilityLabel("当前运行：\(identity)，\(stage)")
+        .accessibilityValue(progressDescription)
+        .accessibilityHint(destination)
+    }
+
+    private var destination: String {
+        model.isMAAMaintenanceRunning ? "查看 MAA 环境维护" : "查看当前运行记录"
+    }
+
+    private var statusLabel: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(identity)
-                .font(.system(size: 12, weight: .medium))
-                .lineLimit(1).truncationMode(.tail)
+            HStack(spacing: 6) {
+                Text(identity)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
             HStack(spacing: 6) {
                 if progress == nil {
                     ProgressView().controlSize(.mini)
@@ -37,10 +61,8 @@ struct SidebarOperationStatus: View {
         .padding(8)
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .help("\(identity) · \(model.activeStatusMessage)")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("当前运行：\(identity)，\(stage)")
-        .accessibilityValue(progressDescription)
+        .background(Color.primary.opacity(isHovered ? 0.06 : 0), in: .rect(cornerRadius: 6))
+        .contentShape(Rectangle())
     }
 
     private var identity: String {
