@@ -196,7 +196,7 @@ final class WorkspaceChromeController: NSObject, NSToolbarDelegate {
         case .clients, .client, .account, .activity: expectsColumns = true
         }
         let state = WorkspaceRunControlState(model: model)
-        runPresentation = state.presentation
+        runPresentation = model.selection == .overview ? .hidden : state.presentation
         let stopLabel = state.canStop ? state.stopHelp : "安全停止"
         updateSegment(runGroup, index: 0, enabled: state.canStop, help: state.stopHelp, label: stopLabel)
         updateSegment(runGroup, index: 1, enabled: state.canStart, help: state.startHelp, label: state.startLabel)

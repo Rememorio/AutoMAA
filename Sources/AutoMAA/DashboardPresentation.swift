@@ -47,6 +47,16 @@ struct DashboardPlanSummary: Identifiable {
     let accountCount: Int
     let clientCount: Int
 
+    enum Actions: Equatable {
+        case checkConfiguration
+        case run(enabled: Bool, resume: PlanResumeTarget?)
+    }
+
+    @MainActor func actions(using controls: WorkspaceRunControlState) -> Actions {
+        if runState == .configurationIncomplete { return .checkConfiguration }
+        return .run(enabled: controls.canStart, resume: controls.resumeTarget)
+    }
+
     var id: UUID { plan.id }
     var status: DashboardPlanStatus {
         .resolve(runState: runState, progress: progress, readiness: readiness)

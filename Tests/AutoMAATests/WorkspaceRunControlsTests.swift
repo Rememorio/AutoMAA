@@ -18,8 +18,42 @@ struct WorkspaceRunControlsTests {
         #expect(OperationCommandScope.resolve(focusedScope: nil, workspaceActive: false, hasSheet: false) == .unavailable)
     }
 
-    @Test("overview keeps its run group while a background workflow starts and stops")
-    func overviewSharesBackgroundControls() throws {
+    @Test("overview actions follow the selected plan and offer repair for blocking configuration")
+    func overviewPlanActions() throws {
+        let fixture = makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let model = fixture.model
+        model.selection = .overview
+        let other = AutomationPlan.lightRoutine
+        model.configuration.plans.append(other)
+        model.selectCurrentPlan(fixture.plan.id)
+        func selected() throws -> DashboardPlanSummary {
+            try #require(model.dashboardSnapshot(at: Date()).focusedPlan)
+        }
+        func actions() throws -> DashboardPlanSummary.Actions {
+            try selected().actions(using: WorkspaceRunControlState(model: model))
+        }
+        #expect(try actions() == .run(enabled: true, resume: nil))
+        var state = ExecutionState().forGameDays(of: model.configuration.clients, at: Date())
+        let round = state.startRound(for: fixture.plan.id, at: Date())
+        state.record(.init(status: .unconfirmed, reason: .interruptedBattle), for: fixture.step.key)
+        try ExecutionStateStore(directories: model.directories).save(state)
+        model.reloadActivityHistory()
+        let target = PlanResumeTarget(planID: fixture.plan.id, roundID: round.id)
+        #expect(try actions() == .run(enabled: true, resume: target))
+        #expect(model.resumeTarget == target)
+        model.selectCurrentPlan(other.id)
+        #expect(try selected().id == other.id)
+        #expect(try actions() == .run(enabled: true, resume: nil))
+        #expect(model.resumeTarget == nil)
+        model.selectCurrentPlan(fixture.plan.id)
+        model.configuration.cliPath = fixture.root.appending(path: "missing-maa").path
+        #expect(try actions() == .checkConfiguration)
+        #expect(!model.canStartSelectedPlan)
+    }
+
+    @Test("overview uses in-page controls throughout a background workflow and cleanup")
+    func overviewOmitsToolbarDuringBackgroundRun() throws {
         let fixture = makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let model = fixture.model
@@ -34,8 +68,8 @@ struct WorkspaceRunControlsTests {
         chrome.setRunControls(model: model)
         #expect(WorkspaceRunControlState(model: model).canStop)
         #expect(!WorkspaceRunControlState(model: model).canResume)
-        #expect(chrome.itemIdentifiers.contains(WorkspaceChromeController.runID))
-        #expect(chrome.itemIdentifiers.contains(WorkspaceChromeController.resumeID))
+        #expect(!chrome.itemIdentifiers.contains(WorkspaceChromeController.runID))
+        #expect(!chrome.itemIdentifiers.contains(WorkspaceChromeController.resumeID))
         #expect(!chrome.itemIdentifiers.contains(WorkspaceChromeController.stopID))
         model.cancelRun()
         chrome.setRunControls(model: model)
@@ -92,7 +126,11 @@ struct WorkspaceRunControlsTests {
         let overview = WorkspaceRunControlState(model: model)
         #expect(overview.presentation == .plan)
         #expect(overview.startHelp == settings.startHelp)
-        #expect(overview.canResume)
+        #expect(overview.resumeTarget == settings.resumeTarget)
+        let overviewChrome = WorkspaceChromeController()
+        overviewChrome.setRunControls(model: model)
+        #expect(!overviewChrome.itemIdentifiers.contains(WorkspaceChromeController.resumeID))
+        model.selection = .plan(fixture.plan.id)
         let (window, chrome, group) = try makeHost(model)
         defer { window.contentViewController = nil }
         let resume = try #require(chrome.toolbar.items.first { $0.itemIdentifier == WorkspaceChromeController.resumeID })
@@ -295,7 +333,7 @@ struct WorkspaceRunControlsTests {
         model.activitySelection = .session("historical-record")
         model.selection = .overview
         refresh(chrome, model: model, window: window)
-        #expect(chrome.toolbar.items.contains { $0 === group })
+        #expect(!chrome.toolbar.items.contains { $0 === group })
         #expect(!WorkspaceRunControlState(model: model).canResume)
         for selection: SidebarSelection in [.clients, .activity] {
             model.selection = selection

@@ -6,7 +6,7 @@ import Testing
 @MainActor
 @Suite("Dashboard run controls")
 struct DashboardRunControlsTests {
-    @Test("the overview toolbar stops the identified workflow and disables stopping during cleanup")
+    @Test("the overview stops the identified workflow and disables stopping during cleanup")
     func stopsWorkflowFromOverview() throws {
         let fixture = Fixture()
         defer { fixture.remove() }

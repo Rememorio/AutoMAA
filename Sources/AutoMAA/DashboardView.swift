@@ -8,9 +8,18 @@ struct DashboardView: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
             let snapshot = model.dashboardSnapshot(at: context.date)
-            AppPage(width: PageLayout.readingWidth) {
-                VStack(alignment: .leading, spacing: 18) {
-                    DashboardFocusView(summary: snapshot.focusedPlan, blocker: snapshot.focusedBlocker)
+            VStack(spacing: 0) {
+                if model.isWorkflowRunning {
+                    DashboardOperationView(plan: snapshot.focusedPlan?.plan)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(PageLayout.inset)
+                        .frame(maxWidth: PageLayout.readingWidth)
+                    Divider()
+                }
+                AppPage(width: PageLayout.readingWidth) {
+                    if !model.isWorkflowRunning {
+                        DashboardFocusView(summary: snapshot.focusedPlan, blocker: snapshot.focusedBlocker)
+                    }
                     if let next = snapshot.upcoming.first { nextSchedule(next, at: context.date) }
                     if !snapshot.attention.isEmpty { attention(snapshot.attention, focusedID: snapshot.focusedPlan?.id) }
                     if !snapshot.recentRuns.isEmpty { recentActivity(snapshot.recentRuns) }
@@ -35,7 +44,6 @@ struct DashboardView: View {
             summaryRows(showsAllAttention ? items : Array(items.prefix(3))) { item in
                 if let recovery = item.inlineRecovery(focusedPlanID: focusedID) {
                     let context = model.pendingWorkContext(recovery.step)
-                    let focused = recovery.step.planID == focusedID
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 8) {
                             Text("\(item.detail) · \(context)")
@@ -46,7 +54,7 @@ struct DashboardView: View {
                                 model.showTaskRecord(for: recovery.step.planID, focusing: recovery.step)
                             }
                         }
-                        FightRecoveryRow(item: recovery, context: context, showsResumeGuidance: focused)
+                        FightRecoveryRow(item: recovery, context: context, showsResumeGuidance: false)
                     }
                     .padding(.vertical, 7)
                 } else if case .planActivity = item.destination {

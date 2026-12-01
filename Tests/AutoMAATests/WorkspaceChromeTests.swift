@@ -269,7 +269,7 @@ struct WorkspaceChromeTests {
             #expect(chrome.toolbar.items.filter { $0.itemIdentifier == .flexibleSpace }.count == 1)
             #expect(chrome.toolbar.items.map(\.itemIdentifier) == chrome.itemIdentifiers)
         }
-        #expect(chrome.toolbar.items.contains { $0 === run })
+        #expect(!chrome.toolbar.items.contains { $0 === run })
         #expect(chrome.toolbar.items.last?.itemIdentifier == .flexibleSpace)
 
         fixture.model.selection = .clients
@@ -320,12 +320,12 @@ struct WorkspaceChromeTests {
                         #expect(chrome.toolbar.items.map(\.itemIdentifier) == chrome.itemIdentifiers, Comment(rawValue: context))
                         let actionFrames = try actions.map { window.convertFromScreen(try actionFrame($0.title, in: window)) }
                         let lastAction = try #require(actionFrames.last)
-                        let stop = window.convertFromScreen(try actionFrame("安全停止", in: window))
-                        let play = window.convertFromScreen(try playFrame(in: window))
-                        let resume = window.convertFromScreen(try actionFrame("继续上次", in: window))
-                        #expect(stop.maxX <= play.minX, Comment(rawValue: context))
-                        #expect(play.maxX <= resume.minX && resume.maxX < width, Comment(rawValue: context))
                         if let detail {
+                            let stop = window.convertFromScreen(try actionFrame("安全停止", in: window))
+                            let play = window.convertFromScreen(try playFrame(in: window))
+                            let resume = window.convertFromScreen(try actionFrame("继续上次", in: window))
+                            #expect(stop.maxX <= play.minX, Comment(rawValue: context))
+                            #expect(play.maxX <= resume.minX && resume.maxX < width, Comment(rawValue: context))
                             let middle = try #require(detail.splitViewItems.first?.viewController.view)
                             let divider = detail.splitView.convert(NSPoint(x: middle.frame.maxX + detail.splitView.dividerThickness / 2, y: 0), to: nil).x
                             let leftGap = divider - lastAction.maxX
@@ -341,7 +341,9 @@ struct WorkspaceChromeTests {
                             let firstAction = try #require(actionFrames.first)
                             #expect(firstAction.minX >= titleFrame.maxX - 0.5 && firstAction.minX - titleFrame.maxX <= 28,
                                     Comment(rawValue: "\(context), action=\(firstAction), title=\(titleFrame)"))
-                            #expect(lastAction.maxX <= stop.minX, Comment(rawValue: context))
+                            #expect(lastAction.maxX < width, Comment(rawValue: context))
+                            #expect(!chrome.itemIdentifiers.contains(WorkspaceChromeController.runID))
+                            #expect(!chrome.itemIdentifiers.contains(WorkspaceChromeController.resumeID))
                             #expect(!chrome.toolbar.items.contains { $0.itemIdentifier == WorkspaceChromeController.stopID })
                         }
                         #expect(window.title == "日常方案")
