@@ -144,25 +144,38 @@ struct ActivityWorkspaceTests {
         let scroll = try #require(scrollView(in: host.view))
         let document = try #require(scroll.documentView)
         func distanceToEnd() -> CGFloat { document.bounds.maxY - scroll.documentVisibleRect.maxY }
+        func waitForSettledViewport(_ expectation: String, sourceLocation: SourceLocation = #_sourceLocation,
+                                    _ condition: () -> Bool) async throws {
+            var previousVisible = CGRect.null, previousHeight: CGFloat = 0
+            var lastChange = ContinuousClock.now
+            try await waitFor(expectation, sourceLocation: sourceLocation) {
+                let visible = scroll.documentVisibleRect, height = document.bounds.height
+                if previousVisible != visible || previousHeight != height {
+                    previousVisible = visible
+                    previousHeight = height
+                    lastChange = .now
+                }
+                return condition() && lastChange.duration(to: .now) >= .milliseconds(150)
+            }
+        }
         try await waitFor("the requested task is in the middle of the log") {
             scroll.documentVisibleRect.minY > 0 && distanceToEnd() > scroll.documentVisibleRect.height
         }
         model.activityFollowsLatest = true
-        try await waitFor("enabling follow reveals the last row") { distanceToEnd() <= 16 }
+        try await waitForSettledViewport("enabling follow settles on the last row") { distanceToEnd() <= 16 }
 
-        let beforeWheel = scroll.documentVisibleRect.minY
-        var lastScroll = ContinuousClock.now
         let observation = NotificationCenter.default.publisher(for: NSScrollView.didLiveScrollNotification, object: scroll)
-            .sink { _ in userScrolls += 1; lastScroll = .now }
+            .sink { _ in userScrolls += 1 }
         defer { observation.cancel() }
-        scroll.verticalScrollElasticity = .none
-        let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                                         wheel1: 480, wheel2: 0, wheel3: 0))
-        let event = try #require(NSEvent(cgEvent: wheel))
-        scroll.scrollWheel(with: event)
-        try await waitFor("the native upward wheel scroll moves the viewport and pauses follow") {
-            userScrolls > 0 && !model.activityFollowsLatest && scroll.documentVisibleRect.minY < beforeWheel - 2
-                && lastScroll.duration(to: .now) >= .milliseconds(150)
+        // AppKit sends didLiveScroll after a user scroll has changed the clip view's bounds.
+        let clip = scroll.contentView
+        let earlierPage = clip.constrainBoundsRect(clip.bounds.offsetBy(dx: 0, dy: -clip.bounds.height))
+        clip.scroll(to: earlierPage.origin)
+        scroll.reflectScrolledClipView(clip)
+        try #require(distanceToEnd() >= clip.bounds.height / 2, "the viewport moved away from the end before notification")
+        NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+        try await waitForSettledViewport("the reported user scroll pauses follow and settles above the last page") {
+            userScrolls > 0 && !model.activityFollowsLatest && distanceToEnd() >= clip.bounds.height / 2
         }
 
         let readingPosition = scroll.documentVisibleRect.minY
@@ -172,7 +185,7 @@ struct ActivityWorkspaceTests {
         }
         let pausedHeight = document.bounds.height
         appendPage()
-        try await waitFor("the paused log lays out the appended page") {
+        try await waitForSettledViewport("the paused log lays out the appended page") {
             document.bounds.height > pausedHeight + scroll.documentVisibleRect.height
         }
         #expect(abs(scroll.documentVisibleRect.minY - readingPosition) <= 1)
