@@ -991,7 +991,7 @@ final class FightWorkflowTests: XCTestCase {
             fixture.plan.id = UUID()
         }
         XCTAssertTrue(fixture.runtime.events.contains { $0.message.contains("已跳过剿灭") })
-        XCTAssertTrue(fixture.runtime.events.contains { $0.message.contains("无法进入，准备改用兜底关卡") })
+        XCTAssertTrue(fixture.runtime.events.contains { $0.message.contains("ZZ-7 无法进入，改试 1-7") })
         XCTAssertFalse(fixture.runtime.running)
     }
 
@@ -1381,7 +1381,7 @@ final class FightWorkflowTests: XCTestCase {
                 let result = try XCTUnwrap(fixture.state.fightResults?[fixture.step.key])
                 XCTAssertEqual(result.fallbackFrom, strategy == .gameCurrentOrLast ? "" : "AP-5")
                 XCTAssertEqual(result.stage, "1-7")
-                XCTAssertTrue(result.description.contains("兜底作战"))
+                XCTAssertTrue(result.description.contains("临时换关"))
                 XCTAssertEqual(try store.load().stage(clientID: fixture.client.id, accountID: fixture.account.id), "AP-5")
                 XCTAssertEqual(calls[1].stateBeforeDispatch.fightProgress?[fixture.step.key]?.fallbackStage, "1-7")
                 XCTAssertTrue(calls[1].stateBeforeDispatch.needsFightConfirmation(fixture.step.key))

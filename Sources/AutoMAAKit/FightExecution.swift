@@ -111,7 +111,7 @@ public struct FightResult: Codable, Equatable, Sendable {
         } else {
             count = ""
         }
-        let fallback = fallbackFrom.map { " · 兜底作战（原目标：\($0.isEmpty ? "游戏当前/上次" : $0)）" } ?? ""
+        let fallback = fallbackFrom.map { " · 临时换关（原目标：\($0.isEmpty ? "游戏当前/上次" : $0)）" } ?? ""
         let phase = !isResolved ? failurePhase.map { " · \($0.title)" } ?? "" : ""
         let missing = missingDropRuns.map { " · 其中 \($0) 次掉落未识别" } ?? ""
         return label + count + missing + phase + (reasonTitle.map { " · \($0)" } ?? "") + fallback

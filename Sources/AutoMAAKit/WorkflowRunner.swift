@@ -2095,7 +2095,7 @@ public final class WorkflowRunner {
                 case .annihilation: "当前/上次是剿灭"
                 case .unknown: "未识别到常规关卡编号"
                 case .unavailable, .pageUnrecognized: "无法从上次作战入口进入关卡"
-                case .regular: "当前/上次是临时兜底"
+                case .regular: "游戏停留在上次临时改刷的关卡"
                 }
                 emit(.runningTask, "\(accountText(account))：\(reason)，\(remembered.map { "恢复常规目标 \($0)" } ?? "没有常规目标记录")",
                      0, .info, client: client, account: account, task: .fight)
@@ -2107,7 +2107,7 @@ public final class WorkflowRunner {
             progress.reselectRegularStage(stage)
             // A navigation failure permits a different target, but cannot renew the original round's budget.
             if previousAttempt?.retryBudget != nil { progress.regular = previousAttempt }
-            emit(.runningTask, "\(accountText(account))：上次选关失败且未开战，本次使用当前方案的关卡与兜底设置；已完成阶段保留",
+            emit(.runningTask, "\(accountText(account))：上次选关失败，尚未开战。本次按当前设置重新选关，已完成的阶段将跳过",
                  0, .info, client: client, account: account, task: .fight)
         }
         if needsRegularTarget, FightStagePolicy.regularStage(from: progress.fallbackStage ?? progress.regularStage, times: 1) == nil {
@@ -2124,7 +2124,7 @@ public final class WorkflowRunner {
                 return TaskRunOutcome(succeeded: false, recoveredAfterRetry: false, notices: [], failureDetails: nil,
                                       fightResult: result)
             } else {
-                throw MAAConfigurationWriterError.invalidConfiguration("未能确定常规关卡；请在游戏中选择常规关卡，或设置常规目标/兜底关卡")
+                throw MAAConfigurationWriterError.invalidConfiguration("无法确定常规关卡。请先在游戏里选好关卡，或在方案里设置账号常规目标或备用关卡。")
             }
         }
         var lastOutcome: TaskRunOutcome?
@@ -2167,7 +2167,7 @@ public final class WorkflowRunner {
             }
             for fallback in candidates {
                 guard let result = outcome.fightResult, FightStagePolicy.canChangeStage(after: result) else { break }
-                emit(.runningTask, "\(accountText(account))：\(progress.fallbackStage ?? (progress.regularStage.isEmpty ? "游戏当前/上次关卡" : progress.regularStage))无法进入，准备改用兜底关卡 \(fallback)",
+                emit(.runningTask, "\(accountText(account))：\(progress.fallbackStage ?? (progress.regularStage.isEmpty ? "游戏当前/上次关卡" : progress.regularStage)) 无法进入，改试 \(fallback)",
                      0, .warning, client: client, account: account, task: .fight, fightResult: result)
                 // Re-establish the same account's ready state before navigating elsewhere.
                 try await switchAccount(account, client: client, configuration: configuration, policy: plan.policy)
@@ -2287,7 +2287,7 @@ public final class WorkflowRunner {
                  0, .info, client: client, account: account, task: .fight)
         }
         if !isAnnihilation, !stage.isEmpty {
-            emit(.runningTask, "\(accountText(account))：常规目标 \(stage)\(fallbackFrom == nil ? "" : "（兜底）")", 0, .info,
+            emit(.runningTask, "\(accountText(account))：常规目标 \(stage)\(fallbackFrom == nil ? "" : "（临时换关）")", 0, .info,
                  client: client, account: account, task: .fight)
         }
         var outcome = try await runTask(.fight, plan: phasePlan, account: account, client: client, configuration: configuration)

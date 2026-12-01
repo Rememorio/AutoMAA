@@ -358,7 +358,7 @@ struct ActivityResultLine: Equatable {
                 facts.append(reason.recordedTitle)
             }
             if let missing = result.missingDropRuns { facts.append("\(missing) 次掉落未识别") }
-            if let target = result.fallbackFrom { facts.append("兜底作战，原目标为" + (target.isEmpty ? "游戏当前/上次" : target)) }
+            if let target = result.fallbackFrom { facts.append("临时换关，原目标为" + (target.isEmpty ? "游戏当前/上次" : target)) }
             let drops = result.totalDrops.flatMap { $0.isEmpty ? nil : "已识别掉落：" + $0 }
             self.init(title: Self.recordedFailureTitle(result), drops: drops, note: facts.isEmpty ? nil : facts.joined(separator: " · "))
             return
@@ -380,7 +380,7 @@ struct ActivityResultLine: Equatable {
         var notes: [String] = []
         if let missing = result.missingDropRuns { notes.append("\(missing) 次掉落未识别") }
         if let reason = result.reason { notes.append(reason.recordedTitle) }
-        if let original = result.fallbackFrom { notes.append("兜底作战，原目标为" + (original.isEmpty ? "游戏当前/上次" : original)) }
+        if let original = result.fallbackFrom { notes.append("临时换关，原目标为" + (original.isEmpty ? "游戏当前/上次" : original)) }
         self.init(title: "\(target) × \(count)", drops: result.dropsSummary,
                   note: notes.isEmpty ? nil : notes.joined(separator: " · "))
     }

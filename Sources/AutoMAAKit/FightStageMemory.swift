@@ -20,7 +20,7 @@ public enum FightStageStrategy: String, Codable, CaseIterable, Identifiable, Sen
         case .gameCurrentOrLast:
             "沿用 MAA 的当前/上次关卡；其他方案执行剿灭后，这里也可能继续进入剿灭。"
         case .rememberedRegular:
-            "优先游戏当前/上次的常规关卡；遇到剿灭或无法识别时使用记录的常规目标，选关失败且尚未开战时再尝试兜底。"
+            "优先刷游戏里的常规关卡。遇到剿灭或认不出关卡时，使用账号记录的常规目标。如果目标关卡进不去且尚未开战，再试备用关卡。"
         case .fixed:
             "始终使用下面指定的关卡。"
         }

@@ -218,7 +218,7 @@ struct ActivityPresentationTests {
     func searchPreservesRun() {
         let value = session([
             .init(level: .info, message: "常规目标 ZZ-7", details: "资源详情"),
-            .init(level: .warning, message: "切换兜底"),
+            .init(level: .warning, message: "改试备用关卡"),
             .init(level: .success, message: "完成 1-7", phase: .completed)
         ])
         for query in [" zz-7 ", "资源详情", "示例账号", "轻量", "  "] {
@@ -254,7 +254,7 @@ struct ActivityPresentationTests {
         let value = session([
             .init(level: .warning, message: "原目标不可进入", clientID: client, accountID: account, task: .fight,
                   fightResult: .init(status: .failed, stage: "ZZ-7", reason: .stageUnavailable)),
-            .init(level: .success, message: "兜底完成", clientID: client, accountID: account, task: .fight,
+            .init(level: .success, message: "备用关卡已完成", clientID: client, accountID: account, task: .fight,
                   fightResult: .init(status: .completed, stage: "1-7", times: 2, fallbackFrom: "ZZ-7")),
             .init(level: .info, message: "正在准备账号", clientID: client, accountID: second),
             .init(level: .warning, message: "账号未匹配", clientID: client, accountID: second)

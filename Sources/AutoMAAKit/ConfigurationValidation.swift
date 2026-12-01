@@ -261,7 +261,7 @@ public enum ConfigurationValidator {
                     result.append(.init(
                         id: "plan-\(plan.id)-fight-memory-\(client.id)-\(account.id)",
                         severity: .warning,
-                        message: "「\(planName)」尚无\(clientName) / \(account.displayName)的常规关卡记录；运行时先识别游戏目标，无法确定时需设置常规目标或兜底关卡",
+                        message: "「\(planName)」还没有「\(clientName) / \(account.displayName)」的常规关卡记录。运行时会先读取游戏里的关卡，识别不到时需要设置账号常规目标或备用关卡。",
                         scope: .plan(plan.id)
                     ))
                 }
@@ -348,7 +348,7 @@ public enum ConfigurationValidator {
         if !value.fallbackStage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            FightStagePolicy.regularStage(from: value.fallbackStage, times: 1) == nil {
             result.append(.init(id: "\(prefix)-fallback-stage", severity: .error,
-                                message: "「\(name)」的兜底关卡必须是常规关卡编号，例如 1-7", scope: .plan(plan.id)))
+                                message: "「\(name)」的备用关卡需要填写常规关卡编号，例如 1-7", scope: .plan(plan.id)))
         }
         if value.weeklyAnnihilation.enabled, value.stageStrategy == .fixed, FightStagePolicy.regularStage(from: value.stage, times: 1) == nil {
             result.append(.init(id: "\(prefix)-regular-stage", severity: .error,

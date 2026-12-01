@@ -58,7 +58,7 @@
 | `maaUpdates.automaticallyUpdatesCoreAndResources` | 空闲时自动维护 MAA；具体时机见[更新指南](../guide/updates#自动更新-maa) |
 | `schedule.rules` | 方案的星期集合、小时和分钟；同一星期可配置多个时间，星期与时间完全相同的规则会被拒绝 |
 | `stageStrategy` | `gameCurrentOrLast` 跟随游戏、`rememberedRegular` 跟随常规关卡（开战前识别，记录用于恢复）、`fixed` 固定关卡 |
-| `fallbackStage` | 可选常规兜底关卡，留空关闭；开战前检查完成但没有可用目标，或选关失败且尚未开战时尝试一次，不覆盖恢复记录 |
+| `fallbackStage` | 备用关卡，留空关闭。开战前检查结束后仍无可用常规目标，或确认选关失败且尚未开战时，可尝试一次。账号原有的关卡记录会保留。 |
 | `weeklyAnnihilation.enabled` | 开启本方案的每周优先剿灭；独立于 MAA 参数模式，默认关闭 |
 | `weeklyAnnihilation.startDay` | 本游戏周开始尝试剿灭的星期，取 `monday` 至 `sunday`，默认 `monday`；未满时后续运行继续补打 |
 
