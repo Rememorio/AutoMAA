@@ -312,6 +312,14 @@ public struct PortAddress: Sendable, Equatable {
 }
 
 public enum SensitiveDataRedactor {
+    public static func redact(_ original: FightResult, sensitiveValues: [String]) -> FightResult {
+        var result = original
+        result.stage = original.stage.map { redact($0, sensitiveValues: sensitiveValues) }
+        result.totalDrops = original.totalDrops.map { redact($0, sensitiveValues: sensitiveValues) }
+        result.fallbackFrom = original.fallbackFrom.map { redact($0, sensitiveValues: sensitiveValues) }
+        return result
+    }
+
     public static func redact(_ value: String, sensitiveValues: [String] = []) -> String {
         var result = value
         let secrets = Set(sensitiveValues.compactMap { rawValue -> String? in

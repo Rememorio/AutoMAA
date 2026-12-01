@@ -46,11 +46,14 @@ struct ClientsView: View {
             ForEach(Array(model.configuration.clients.enumerated()), id: \.element.id) { index, client in
                 clientRow(client)
                     .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
+                    .listRowSeparator(index == 0 ? .hidden : .visible, edges: .top)
+                    .listRowSeparator(.hidden, edges: .bottom)
                     .tag(ClientWorkspaceSelection.client(client.id))
                     .contextMenu { clientMenu(client, index: index) }
                 ForEach(Array(client.accounts.enumerated()), id: \.element.id) { index, account in
                     accountRow(account, client: client)
-                        .listRowInsets(EdgeInsets(top: 6, leading: 28, bottom: 6, trailing: 14))
+                        .listRowInsets(EdgeInsets(top: 7, leading: 32, bottom: 7, trailing: 14))
+                        .listRowSeparator(.hidden)
                         .tag(ClientWorkspaceSelection.account(clientID: client.id, accountID: account.id))
                         .contextMenu { accountMenu(account, client: client, index: index) }
                 }
@@ -63,8 +66,11 @@ struct ClientsView: View {
 
     private func clientRow(_ client: ClientConfiguration) -> some View {
         HStack(spacing: 8) {
+            Image(systemName: "desktopcomputer").foregroundStyle(.secondary)
+                .frame(width: 16).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(client.displayName).font(.body.weight(.semibold)).lineLimit(2)
+                    .foregroundStyle(client.enabled ? .primary : .secondary)
                 if client.displayName != client.kind.title {
                     Text(client.kind.title).font(.caption).foregroundStyle(.secondary)
                 }

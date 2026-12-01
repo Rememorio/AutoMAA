@@ -73,6 +73,31 @@ struct ClientWorkspaceSelectionTests {
         #expect(resolve(newAccount, [first, created]) == newAccount)
     }
 
+    @Test("plan membership distinguishes automatic and explicit account selection")
+    func membershipScopes() throws {
+        let account = AccountConfiguration(name: "演示账号")
+        let automatic = AutomationPlan(name: "所有账号")
+        var specific = AutomationPlan(name: "指定账号", includesAllEnabledAccounts: false)
+        #expect(AccountPlanMembership(plan: specific, clientEnabled: true, account: account) == nil)
+        specific.accountIDs.insert(account.id)
+        let included = try #require(AccountPlanMembership(plan: automatic, clientEnabled: true, account: account))
+        let chosen = try #require(AccountPlanMembership(plan: specific, clientEnabled: true, account: account))
+        #expect(included.detail == "自动包含所有已启用账号")
+        #expect(chosen.detail == "方案已指定此账号")
+        #expect(chosen.id == specific.id)
+    }
+
+    @Test("paused plan membership reflects both the client and the account")
+    func pausedMemberships() {
+        var account = AccountConfiguration(name: "演示账号")
+        let automatic = AutomationPlan(name: "所有账号")
+        let specific = AutomationPlan(name: "指定账号", includesAllEnabledAccounts: false, accountIDs: [account.id])
+        #expect(AccountPlanMembership(plan: automatic, clientEnabled: false, account: account)?.detail == "启用客户端后自动参与")
+        account.enabled = false
+        #expect(AccountPlanMembership(plan: automatic, clientEnabled: true, account: account)?.detail == "启用账号后自动参与")
+        #expect(AccountPlanMembership(plan: specific, clientEnabled: false, account: account)?.detail == "方案已指定，启用客户端和账号后参与")
+    }
+
     @MainActor
     @Test("client artwork falls back for missing paths, non-app folders and bundles without artwork")
     func clientArtworkFallback() throws {

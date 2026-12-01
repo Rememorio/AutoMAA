@@ -12,18 +12,14 @@ struct ClientWorkspaceDetail: View {
     let openEditor: (EntityEditorRequest) -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if let account { accountDetails(account) }
-                    else { clientDetails }
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 16)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                header.padding(.bottom, 12)
+                if let account { accountDetails(account) }
+                else { clientDetails }
             }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .disclosureGroupStyle(FullWidthDisclosureStyle())
@@ -39,14 +35,15 @@ struct ClientWorkspaceDetail: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            if account != nil {
-                Image(systemName: "person.crop.circle").font(.system(size: 28, weight: .regular))
-                    .foregroundStyle(.secondary).frame(width: 32, height: 32)
-                    .accessibilityHidden(true)
-            } else if let icon = application.icon {
+            if account == nil, let icon = application.icon {
                 Image(nsImage: icon).resizable().interpolation(.high).scaledToFit()
                     .frame(width: 32, height: 32)
                     .clipShape(.rect(cornerRadius: 7, style: .continuous))
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: account == nil ? "desktopcomputer" : "person")
+                    .font(.system(size: 26, weight: .regular))
+                    .foregroundStyle(.secondary).frame(width: 32, height: 32)
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 3) {
@@ -54,21 +51,25 @@ struct ClientWorkspaceDetail: View {
                     .font(.title3.weight(.semibold)).lineLimit(2)
                     .help(account?.displayName ?? client.displayName)
                     .accessibilityAddTraits(.isHeader)
-                if account != nil {
-                    Text(client.displayName == client.kind.title ? client.kind.title : "\(client.displayName) · \(client.kind.title)")
-                        .font(.callout).foregroundStyle(.secondary)
-                } else if client.displayName != client.kind.title {
-                    Text(client.kind.title).font(.callout).foregroundStyle(.secondary)
+                if !headerCaption.isEmpty {
+                    Text(headerCaption).font(.callout).foregroundStyle(.secondary)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16).padding(.vertical, 12)
+    }
+
+    private var headerCaption: String {
+        var parts: [String] = []
+        if account != nil { parts.append(client.displayName) }
+        if client.displayName != client.kind.title { parts.append(client.kind.title) }
+        if !client.enabled { parts.append("客户端已停用") }
+        if account?.enabled == false { parts.append("账号已停用") }
+        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder private var clientDetails: some View {
         let enabledAccounts = client.accounts.filter(\.enabled)
-        if !client.enabled { paused("客户端已停用，所属账号将跳过运行") }
         ClientDetailRow(title: "游戏应用") {
             if client.appPath.isEmpty {
                 chooseApplicationButton("选择游戏应用…")
@@ -83,19 +84,6 @@ struct ClientWorkspaceDetail: View {
             }
         }
         Divider()
-        ClientDetailRow(title: "启用账号") {
-            if client.accounts.isEmpty {
-                ActionTextButton(title: "添加账号…", symbol: "person.badge.plus") { openEditor(.newAccount(client.id)) }
-                    .disabled(model.isWorkflowRunning)
-            } else if enabledAccounts.isEmpty {
-                Text("暂无启用账号").foregroundStyle(.secondary)
-            } else {
-                let names = enabledAccounts.map(\.displayName)
-                let summary = names.prefix(3).joined(separator: "、") + (names.count > 3 ? " 等 \(names.count) 个" : "")
-                Text(summary).help(names.joined(separator: "、")).accessibilityLabel(names.joined(separator: "、"))
-            }
-        }
-        Divider()
         ClientDetailRow(title: "登录方式") {
             if client.kind.supportsAccountSwitching && enabledAccounts.count > 1 {
                 Text("多账号按匹配片段切换")
@@ -107,15 +95,26 @@ struct ClientWorkspaceDetail: View {
                 Text("使用游戏当前登录账号")
             }
         }
+        Divider()
+        ClientDetailRow(title: "账号") {
+            if client.accounts.isEmpty {
+                ActionTextButton(title: "添加账号…", symbol: "person.badge.plus") { openEditor(.newAccount(client.id)) }
+                    .disabled(model.isWorkflowRunning)
+            } else {
+                let disabledCount = client.accounts.count - enabledAccounts.count
+                Text("\(enabledAccounts.count) 个已启用" + (disabledCount > 0 ? " · \(disabledCount) 个已停用" : ""))
+                    .monospacedDigit()
+            }
+        }
         if !client.kind.supportsAccountSwitching, enabledAccounts.count > 1 {
             Label("此服务器只支持一个已启用账号", systemImage: "exclamationmark.circle")
                 .font(.callout).foregroundStyle(.orange).padding(.bottom, 8)
         }
         Divider()
-        DisclosureGroup("连接详情") {
+        DisclosureGroup("MaaTools 连接") {
             VStack(spacing: 0) {
                 if !client.appPath.isEmpty { connectionValue("应用路径", client.appPath) }
-                connectionValue("MaaTools", client.address)
+                connectionValue("连接地址", client.address)
                 connectionValue("MAA Profile", client.profileName)
                 connectionValue("Bundle ID", client.bundleIdentifier.isEmpty ? "尚未设置" : client.bundleIdentifier)
             }
@@ -124,13 +123,10 @@ struct ClientWorkspaceDetail: View {
     }
 
     private func accountDetails(_ account: AccountConfiguration) -> some View {
-        let participatingPlans = plans.filter { $0.includesAllEnabledAccounts || $0.accountIDs.contains(account.id) }
-        let hasSelector = !account.accountSelector.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let memberships = plans.compactMap { AccountPlanMembership(plan: $0, clientEnabled: client.enabled, account: account) }
         return Group {
-            if !client.enabled { paused("所属客户端已停用，启用后才能运行此账号") }
-            else if !account.enabled { paused("账号已停用") }
             ClientDetailRow(title: "登录方式") {
-                if client.kind.supportsAccountSwitching, hasSelector {
+                if client.kind.maaAccountSelector(from: account.accountSelector) != nil {
                     Text("按匹配片段切换账号")
                 } else if client.kind.supportsAccountSwitching, account.enabled, client.accounts.count(where: \.enabled) > 1 {
                     ActionTextButton(title: "设置账号匹配片段…", symbol: "pencil",
@@ -144,22 +140,26 @@ struct ClientWorkspaceDetail: View {
             SectionHeading(title: "参与的方案").padding(.top, 16).padding(.bottom, 6)
             if plans.isEmpty {
                 Text("尚未创建方案").font(.callout).foregroundStyle(.secondary)
-            } else if participatingPlans.isEmpty {
+            } else if memberships.isEmpty {
                 ActionTextButton(title: "选择方案…", symbol: "checklist") { openEditor(.account(client.id, account.id)) }
                     .disabled(model.isWorkflowRunning)
             } else {
-                ForEach(participatingPlans) { plan in
-                    Button { model.selection = .plan(plan.id) } label: {
+                ForEach(memberships) { membership in
+                    Button { model.selection = .plan(membership.id) } label: {
                         HStack(spacing: 10) {
-                            Text(plan.displayName).fixedSize(horizontal: false, vertical: true)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(membership.title)
+                                Text(membership.detail).font(.caption).foregroundStyle(.secondary)
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 4)
                             Image(systemName: "chevron.right").font(.caption2)
                                 .foregroundStyle(.secondary).accessibilityHidden(true)
                         }
                         .padding(.vertical, 9).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).help("查看方案「\(plan.displayName)」")
-                    if plan.id != participatingPlans.last?.id { Divider() }
+                    .buttonStyle(.plain).help("查看方案「\(membership.title)」")
+                    if membership.id != memberships.last?.id { Divider() }
                 }
             }
         }
@@ -178,9 +178,27 @@ struct ClientWorkspaceDetail: View {
             .font(.callout)
     }
 
-    private func paused(_ text: String) -> some View {
-        Label(text, systemImage: "pause.circle")
-            .font(.callout).foregroundStyle(.secondary).padding(.top, 12)
+}
+
+struct AccountPlanMembership: Identifiable {
+    let id: UUID
+    let title: String
+    let detail: String
+
+    init?(plan: AutomationPlan, clientEnabled: Bool, account: AccountConfiguration) {
+        guard plan.includesAllEnabledAccounts || plan.accountIDs.contains(account.id) else { return nil }
+        id = plan.id
+        title = plan.displayName
+        let pending: String
+        switch (clientEnabled, account.enabled) {
+        case (true, true):
+            detail = plan.includesAllEnabledAccounts ? "自动包含所有已启用账号" : "方案已指定此账号"
+            return
+        case (false, true): pending = "客户端"
+        case (true, false): pending = "账号"
+        case (false, false): pending = "客户端和账号"
+        }
+        detail = plan.includesAllEnabledAccounts ? "启用\(pending)后自动参与" : "方案已指定，启用\(pending)后参与"
     }
 }
 
