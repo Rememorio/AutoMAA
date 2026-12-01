@@ -93,41 +93,59 @@ enum ActivityRecordPresentation {
 }
 
 struct ActivityRecordDetail: View {
+    @EnvironmentObject private var model: AppModel
     let session: ActivitySession
     let title: String
     let section: ActivityRecordSection
     var navigation: ActivityNavigationRequest?
+    @Binding var followsLatest: Bool
+    @State private var handledNavigationID: UUID?
+
+    private var logNavigation: ActivityNavigationRequest? {
+        navigation?.sessionID == session.id ? navigation : nil
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             ActivityRecordHeader(session: session, title: title)
-                .padding(.horizontal, 16).padding(.vertical, 12)
+                .padding(.horizontal, 16).padding(.vertical, 10)
             Divider()
-            ScrollViewReader { proxy in
-                ScrollView {
-                    ActivitySessionContents(session: session, section: section,
-                                            highlightedEntryID: navigation?.sessionID == session.id ? navigation?.entryID : nil)
-                        .padding(.horizontal, 16).padding(.vertical, 12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+            if section == .process {
+                let lastEntry = model.activityOnlyWarnings
+                    ? session.entries.last { $0.level == .warning || $0.level == .error } : session.entries.last
+                ActivityLogScrollView(lastEntryID: lastEntry?.id, navigation: logNavigation,
+                                      followsLatest: $followsLatest, handledNavigationID: $handledNavigationID) {
+                    contents
                 }
-                .task(id: navigation?.id) {
-                    guard section == .process, navigation?.sessionID == session.id, let entryID = navigation?.entryID else { return }
-                    await Task.yield()
-                    guard !Task.isCancelled else { return }
-                    proxy.scrollTo(entryID, anchor: .center)
-                }
+            } else {
+                ScrollView { contents }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+
+    private var contents: some View {
+        ActivitySessionContents(session: session, section: section, highlightedEntryID: logNavigation?.entryID)
+            .padding(.horizontal, 16)
+            .padding(.top, section == .process ? 2 : 10).padding(.bottom, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
 }
 
 struct ActivityRecordHeader: View {
+    @EnvironmentObject private var model: AppModel
     let session: ActivitySession
     let title: String
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.title3.weight(.semibold)).textSelection(.enabled)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(title).font(.title3.weight(.semibold)).textSelection(.enabled)
+                if let information = session.updateInformation {
+                    ActionTextButton(title: "更新内容", symbol: "doc.text", help: "查看本次运行的 MAA 更新内容") {
+                        model.updateDetailsRequest = .maa(information)
+                    }
+                }
+            }
             Text(metadata).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -161,33 +179,20 @@ struct ActivitySessionContents: View {
     let session: ActivitySession
     var section = ActivityRecordSection.results
     var highlightedEntryID: UUID?
-    @State private var expandedTaskAccounts: Set<ActivityAccountSummary.ID> = []
     @State private var feedbackVisibilityID = UUID()
 
     private var attentionEntries: [LogEntry] { session.entries.filter { $0.level == .warning || $0.level == .error } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if section == .process {
-                HStack {
-                    if let information = session.updateInformation {
-                        ActionTextButton(title: "更新内容", symbol: "doc.text", help: "查看本次运行的 MAA 更新内容") {
-                            model.updateDetailsRequest = .maa(information)
-                        }
-                    }
-                    Spacer(minLength: 12)
-                    Toggle("只看警告与错误", isOn: $model.activityOnlyWarnings)
-                        .toggleStyle(.checkbox).font(.caption).fixedSize()
-                        .help("只显示警告与错误")
-                }
-            }
+        VStack(alignment: .leading, spacing: 8) {
             if section == .results {
                 results
-            } else if model.activityOnlyWarnings, attentionEntries.isEmpty {
-                Text("这次运行没有警告或错误").font(.callout).foregroundStyle(.secondary)
             } else {
                 ActivityLogRows(entries: model.activityOnlyWarnings ? attentionEntries : session.entries,
-                                highlightedEntryID: highlightedEntryID)
+                                highlightedEntryID: highlightedEntryID, onlyWarnings: $model.activityOnlyWarnings)
+                if model.activityOnlyWarnings, attentionEntries.isEmpty {
+                    Text("这次运行没有警告或错误").font(.callout).foregroundStyle(.secondary)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -195,25 +200,28 @@ struct ActivitySessionContents: View {
             model.setActivityResultVisible(runID, viewID: feedbackVisibilityID)
         }
         .onDisappear { model.setActivityResultVisible(nil, viewID: feedbackVisibilityID) }
-        .onChange(of: session.id) { expandedTaskAccounts.removeAll() }
     }
 
     private var results: some View {
         let summary = ActivityResultSummary(session: session)
+        let accounts = summary.accountsInDisplayOrder
         return VStack(alignment: .leading, spacing: 12) {
             if !summary.generalEvents.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     if session.startBlocker != nil {
                         Text("运行前检查").font(.headline).accessibilityAddTraits(.isHeader)
                     }
-                    ForEach(summary.generalEvents) { entry in
+                    stripedRows(summary.generalEvents) { entry in
                         resultRow(entry, showsContext: true)
                     }
                 }
             }
-            ForEach(summary.accountsInDisplayOrder) { account in
+            if accounts.isEmpty && summary.generalEvents.isEmpty {
+                Text("这次运行没有逐项任务记录").font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(accounts) { account in
+                if account.id != accounts.first?.id { Divider() }
                 accountResults(account, summary: summary)
-                Divider()
             }
         }
     }
@@ -222,53 +230,66 @@ struct ActivitySessionContents: View {
         let name = accountName(account.lastEvent) ?? "历史账号"
         let events = summary.eventsByAccount[account.id] ?? []
         let handled = account.handledTasks
-        // A completed fight phase can precede an unresolved task or an interrupted final report.
-        let separatePhases = account.fight?.isHandledTaskOutcome == true ? [] : account.fightLines
-        let hasInlineResults = !events.isEmpty || !separatePhases.isEmpty
-        return VStack(alignment: .leading, spacing: 7) {
-            if hasInlineResults {
+        let unfinished = account.supplementalTasks.filter { $0.kind == .unfinished }
+        let skipped = account.supplementalTasks.filter { $0.kind == .skipped }
+        let fightLines = account.fightLines
+        // Settled phases can survive even when the final fight report is missing.
+        let fightRowID = account.fight?.id ?? unfinished.first { $0.entry.task == .fight }?.id
+        let hasStandalonePhases = fightRowID == nil && !fightLines.isEmpty
+        let phaseIndex = events.count + unfinished.count
+        let handledStart = phaseIndex + (hasStandalonePhases ? 1 : 0)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(name).font(.headline).accessibilityAddTraits(.isHeader)
-                ForEach(events) { entry in resultRow(entry, showsContext: false) }
-                ForEach(separatePhases.indices, id: \.self) { index in
-                    resultLine(separatePhases[index])
+                Spacer(minLength: 0)
+                if !handled.isEmpty {
+                    Text(account.handledLabel).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if !handled.isEmpty {
-                DisclosureGroup(isExpanded: Binding {
-                    expandedTaskAccounts.contains(account.id)
-                } set: { expanded in
-                    if expanded { expandedTaskAccounts.insert(account.id) }
-                    else { expandedTaskAccounts.remove(account.id) }
-                }) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(handled) { entry in
-                            if entry.task == .fight {
-                                let lines = account.fightLines
-                                ForEach(lines.indices, id: \.self) { index in resultLine(lines[index]) }
-                            } else {
-                                Text(entry.accountResultMessage)
-                            }
-                            ActivityEntryDetails(entry: entry, showsRecordedDrops: entry.task != .fight)
-                            earlierAttempts(summary.earlierFailuresByOutcome[entry.id])
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 4)
-                    .textSelection(.enabled)
-                } label: {
-                    HStack(alignment: .firstTextBaseline) {
-                        if !hasInlineResults {
-                            Text(name).font(.headline).foregroundStyle(.primary)
-                            Spacer(minLength: 8)
-                        }
-                        Text(account.handledLabel).font(.callout).foregroundStyle(.secondary)
-                    }
-                    .contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: 0) {
+                stripedRows(events) { entry in
+                    resultRow(entry, showsContext: false)
+                    if entry.id == fightRowID && !fightLines.isEmpty { phaseLines(fightLines) }
                 }
-                .font(.callout)
+                stripedRows(unfinished, startingAt: events.count) { task in
+                    Text(task.title).font(.callout)
+                    if task.id == fightRowID && !fightLines.isEmpty { phaseLines(fightLines) }
+                }
+                if hasStandalonePhases {
+                    phaseLines(fightLines).activityTableRow(phaseIndex)
+                }
+                stripedRows(handled, startingAt: handledStart) { entry in
+                    if entry.task == .fight { phaseLines(fightLines) }
+                    else { Text(entry.accountResultMessage).font(.callout) }
+                    ActivityEntryDetails(entry: entry, showsRecordedDrops: entry.task != .fight)
+                    earlierAttempts(summary.earlierFailuresByOutcome[entry.id])
+                }
+                stripedRows(skipped, startingAt: handledStart + handled.count) { task in
+                    Text(task.title).font(.callout).foregroundStyle(.secondary)
+                }
+                if events.isEmpty && fightLines.isEmpty && handled.isEmpty && account.supplementalTasks.isEmpty {
+                    Text("这个账号没有逐项任务记录").font(.callout).foregroundStyle(.secondary)
+                }
             }
         }
+        .textSelection(.enabled)
         .padding(.vertical, 2)
+    }
+
+    private func stripedRows<Item: Identifiable>(_ items: [Item], startingAt offset: Int = 0,
+                                                @ViewBuilder content: @escaping (Item) -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                VStack(alignment: .leading, spacing: 3) { content(item) }
+                    .activityTableRow(offset + index)
+            }
+        }
+    }
+
+    private func phaseLines(_ lines: [ActivityResultLine]) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(lines.indices, id: \.self) { index in resultLine(lines[index]) }
+        }
     }
 
     private func resultLine(_ line: ActivityResultLine, titleColor: Color = .primary) -> some View {
@@ -285,10 +306,13 @@ struct ActivitySessionContents: View {
         if let entries {
             DisclosureGroup("较早的尝试 · \(entries.count) 条") {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                        Text(entry.accountResultMessage).textSelection(.enabled)
-                            .activityTableRow(index)
-                        ActivityEntryDetails(entry: entry).padding(.horizontal, 8)
+                    ForEach(entries) { entry in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(entry.accountResultMessage).textSelection(.enabled)
+                            ActivityEntryDetails(entry: entry)
+                        }
+                        .padding(.leading, 10)
+                        .padding(.vertical, 3)
                     }
                 }
             }
@@ -319,22 +343,23 @@ struct ActivitySessionContents: View {
 }
 
 private extension View {
-    func activityTableRow(_ index: Int, horizontal: CGFloat = 8, vertical: CGFloat = 5) -> some View {
-        padding(.horizontal, horizontal)
-            .padding(.vertical, vertical)
+    func activityTableRow(_ index: Int) -> some View {
+        padding(.horizontal, 10)
+            .padding(.vertical, 5)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(nsColor: NSColor.alternatingContentBackgroundColors[index % 2]))
     }
 }
 
 struct ActivityLiveLog: View {
+    @EnvironmentObject private var model: AppModel
     let entries: [LogEntry]
     var navigation: ActivityNavigationRequest?
-    @State private var followsLatest = true
-    @State private var onlyAttention = false
+    @Binding var followsLatest: Bool
+    @State private var handledNavigationID: UUID?
 
     private var displayedEntries: [LogEntry] {
-        onlyAttention ? entries.filter { $0.level == .warning || $0.level == .error } : entries
+        model.activityOnlyWarnings ? entries.filter { $0.level == .warning || $0.level == .error } : entries
     }
 
     var body: some View {
@@ -342,10 +367,8 @@ struct ActivityLiveLog: View {
             HStack(spacing: 12) {
                 Text("实时记录").font(.subheadline.weight(.semibold))
                 Spacer(minLength: 0)
-                Toggle("只看警告与错误", isOn: $onlyAttention)
+                Toggle("只看警告与错误", isOn: $model.activityOnlyWarnings)
                     .help("只显示警告与错误")
-                Toggle("跟随最新", isOn: $followsLatest)
-                    .help("新记录到达时滚动到最新位置")
             }
             .toggleStyle(.checkbox).font(.caption).fixedSize(horizontal: false, vertical: true)
 
@@ -353,37 +376,87 @@ struct ActivityLiveLog: View {
                 ActivityEmptyState(title: entries.isEmpty ? "等待运行记录" : "暂无警告或错误",
                                    symbol: entries.isEmpty ? "clock" : "checkmark.circle")
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        ActivityLogRows(entries: displayedEntries, highlightedEntryID: navigation?.entryID)
-                            .padding(.trailing, 8)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .task(id: displayedEntries.last?.id) {
-                        guard followsLatest, let id = displayedEntries.last?.id else { return }
-                        await Task.yield()
-                        guard !Task.isCancelled, followsLatest else { return }
-                        proxy.scrollTo(id, anchor: .bottom)
-                    }
-                    .task(id: navigation?.id) {
-                        guard let id = navigation?.entryID else { return }
-                        await Task.yield()
-                        guard !Task.isCancelled else { return }
-                        proxy.scrollTo(id, anchor: .center)
-                    }
-                    .onChange(of: followsLatest) { _, follows in
-                        guard follows, let id = displayedEntries.last?.id else { return }
-                        proxy.scrollTo(id, anchor: .bottom)
-                    }
+                ActivityLogScrollView(lastEntryID: displayedEntries.last?.id, navigation: navigation,
+                                      followsLatest: $followsLatest, handledNavigationID: $handledNavigationID) {
+                    ActivityLogRows(entries: displayedEntries, highlightedEntryID: navigation?.entryID)
+                        .padding(.trailing, 8)
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .onChange(of: navigation?.id, initial: true) { _, _ in
-            if navigation?.entryID != nil {
-                onlyAttention = false
-                followsLatest = false
+    }
+}
+
+private struct ActivityLogScrollView<Content: View>: View {
+    let lastEntryID: UUID?
+    let navigation: ActivityNavigationRequest?
+    @Binding var followsLatest: Bool
+    @Binding var handledNavigationID: UUID?
+    @ViewBuilder var content: () -> Content
+
+    private enum Destination: Equatable {
+        case latest(UUID)
+        case entry(UUID, request: UUID)
+    }
+
+    private var destination: Destination? {
+        if followsLatest { return lastEntryID.map(Destination.latest) }
+        guard let navigation, let entryID = navigation.entryID, navigation.id != handledNavigationID else { return nil }
+        return .entry(entryID, request: navigation.id)
+    }
+
+    var body: some View {
+        let target = destination
+        ScrollViewReader { proxy in
+            ScrollView {
+                content().background {
+                    LogUserScrollObserver(followsLatest: $followsLatest)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
             }
+            .task(id: target) {
+                guard let target else { return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                switch target {
+                case .latest(let id):
+                    guard followsLatest else { return }
+                    proxy.scrollTo(id, anchor: .bottom)
+                    handledNavigationID = navigation?.id
+                case let .entry(id, request):
+                    guard !followsLatest, handledNavigationID != request else { return }
+                    proxy.scrollTo(id, anchor: .center)
+                    handledNavigationID = request
+                }
+            }
+        }
+    }
+}
+
+private struct LogUserScrollObserver: NSViewRepresentable {
+    @Binding var followsLatest: Bool
+
+    func makeNSView(context: Context) -> Observer { Observer() }
+    func updateNSView(_ view: Observer, context: Context) { view.followsLatest = $followsLatest }
+
+    final class Observer: NSView {
+        var followsLatest: Binding<Bool>?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self, name: NSScrollView.didLiveScrollNotification, object: nil)
+            if window != nil, let scroll = enclosingScrollView {
+                center.addObserver(self, selector: #selector(userScrolled(_:)), name: NSScrollView.didLiveScrollNotification, object: scroll)
+            }
+        }
+
+        @objc private func userScrolled(_ notification: Notification) {
+            guard followsLatest?.wrappedValue == true, let scroll = notification.object as? NSScrollView,
+                  let document = scroll.documentView else { return }
+            let visible = scroll.documentVisibleRect
+            let remaining = document.isFlipped ? document.bounds.maxY - visible.maxY : visible.minY - document.bounds.minY
+            if remaining > 2 { followsLatest?.wrappedValue = false }
         }
     }
 }
@@ -393,23 +466,29 @@ struct ActivityLogRows: View {
     let entries: [LogEntry]
     var showsContext = true
     var highlightedEntryID: UUID?
+    var onlyWarnings: Binding<Bool>?
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Text("时间").frame(width: 58, alignment: .leading)
+                Text("时间").frame(width: 58, alignment: .leading).accessibilityAddTraits(.isHeader)
                 Text("信息").frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+                if let onlyWarnings {
+                    Toggle("只看警告与错误", isOn: onlyWarnings)
+                        .toggleStyle(.checkbox).fixedSize()
+                        .help("只显示警告与错误")
+                }
             }
             .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .accessibilityAddTraits(.isHeader)
+            .padding(.horizontal, 10).padding(.vertical, 5)
             Divider()
             ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                 ActivityEventRow(entry: entry,
                     context: showsContext
                         ? ActivityRecordPresentation.context(entry, clients: model.configuration.clients) : nil,
                     showsContextSubtitle: showsContext && ActivityRecordPresentation.showsContext(in: entries, at: index))
-                    .activityTableRow(index, horizontal: 10, vertical: 8)
+                    .activityTableRow(index)
                     .overlay(alignment: .leading) {
                         if highlightedEntryID == entry.id { Rectangle().fill(Color.maaAccent).frame(width: 3) }
                     }

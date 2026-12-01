@@ -83,13 +83,11 @@ struct PlanEditorView: View {
     }
 
     private func taskList(_ statuses: PlanTaskStatusSnapshot, progress: PlanContinuation) -> some View {
-        let issues = progress.pendingItems.filter { $0.reason != nil || $0.lastFailure != nil || $0.targets == [.weeklyAnnihilation] }
-        let pendingTasks = Set(issues.map(\.step.task) + progress.fightRecoveryItems.map(\.step.task))
+        let pendingTasks = Set(progress.taskStepsNeedingAttention.map(\.task))
         let canReorder = !model.isWorkflowRunning && statuses.taskOrder == plan.stepOrder
         return VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text([accountSummary, scheduleSummary].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
@@ -100,24 +98,24 @@ struct PlanEditorView: View {
                 }
             }
             .font(.caption)
-            .padding(.horizontal, 14).padding(.vertical, 9)
+            .padding(.horizontal, 12).padding(.vertical, 6)
             Divider()
 
             List(selection: taskSelection) {
                 ForEach(statuses.taskOrder) { task in
                     let needsRetry = !isCurrentPlanRunning && progress.hasPendingWork && pendingTasks.contains(task)
-                    taskRow(task, status: statuses.status(for: task, hasPendingIssue: needsRetry), accounts: statuses.accounts(for: task))
+                    let status = statuses.status(for: task, hasPendingIssue: needsRetry)
+                    taskRow(task, status: status, accounts: statuses.accounts(for: task))
                         .tag(task)
                         .moveDisabled(!canReorder)
-                        .listRowInsets(EdgeInsets(top: 5, leading: 10, bottom: 5, trailing: 8))
-                        .contextMenu { taskMenu(task, canReorder: canReorder) }
+                        .contextMenu { taskMenu(task, status: status, canReorder: canReorder) }
                 }
                 .onMove { source, destination in
                     guard !model.isWorkflowRunning, plan.stepOrder == statuses.taskOrder else { return }
                     plan.stepOrder.move(fromOffsets: source, toOffset: destination)
                 }
             }
-            .listStyle(.plain)
+            .listStyle(.inset)
             .scrollContentBackground(.hidden)
             .accessibilityLabel("执行顺序")
             .accessibilityHint("可在任务菜单中上移或下移")
@@ -133,37 +131,45 @@ struct PlanEditorView: View {
                 .labelsHidden().toggleStyle(.checkbox)
                 .frame(width: 18)
                 .disabled(model.isWorkflowRunning)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(task.title).font(.body.weight(.medium))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(task.title).font(.headline)
                     .foregroundStyle(plan.isEnabled(task) ? .primary : .secondary)
-                Text(summary).font(.caption).foregroundStyle(.secondary).help(summary)
+                Text(summary).font(.subheadline).foregroundStyle(.secondary).help(summary)
             }
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             if status != .none {
                 Button {
-                    model.showTaskRecord(for: plan.id, task: task)
+                    model.showTaskLog(for: plan.id, task: task)
                 } label: {
                     PlanTaskFeedback(status: status, completed: completed, total: accounts.count)
                         .frame(minWidth: 26, minHeight: 26)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel("查看\(task.title)的运行记录")
+                .accessibilityLabel("查看\(task.title)日志")
                 .accessibilityValue(statusDescription)
-                .help("\(statusDescription) · 查看运行记录")
+                .help("\(statusDescription) · 查看日志")
             }
         }
-        .frame(minHeight: 26)
+        .padding(.vertical, 6)
         .contentShape(Rectangle())
         .accessibilityElement(children: .contain)
+        .accessibilityActions {
+            if status != .none {
+                Button("查看\(task.title)日志") { model.showTaskLog(for: plan.id, task: task) }
+            }
+        }
     }
 
     @ViewBuilder
-    private func taskMenu(_ task: TaskKind, canReorder: Bool) -> some View {
+    private func taskMenu(_ task: TaskKind, status: PlanTaskStatus, canReorder: Bool) -> some View {
         Button(model.isWorkflowRunning ? "查看参数" : "编辑参数") {
             selection.showSettings(for: task)
+        }
+        if status != .none && status != .running {
+            Button("查看各账号结果") { model.showTaskRecord(for: plan.id, task: task) }
         }
         Button(plan.isEnabled(task) ? "停用任务" : "启用任务") {
             enabledBinding(for: task).wrappedValue.toggle()

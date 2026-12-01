@@ -63,6 +63,16 @@ struct ActivityTaskRecordTests {
         #expect(ActivityWorkspaceSelection.restored(.task(target), current: nil, history: []) == nil)
     }
 
+    @Test("a focused live event stays with its historical run when the next run begins")
+    func completedLiveLogSelection() {
+        let previous = ActivityWorkspaceSelection.plan(UUID())
+        let current = ActivityWorkspaceSelection.plan(UUID())
+        #expect(ActivityWorkspaceSelection.restored(previous, current: current, history: ["newer", "finished"],
+                                                     focusedSessionID: "finished") == .session("finished"))
+        #expect(ActivityWorkspaceSelection.restored(previous, current: current, history: ["newer"],
+                                                     focusedSessionID: "removed") == current)
+    }
+
     @Test("a shared weekly issue links only to the matching annihilation phase of this round")
     func weeklyEvidenceAcrossPlansAndAttempts() throws {
         let client = ClientConfiguration(name: "测试", kind: .official, appPath: "/tmp/Fixture.app",

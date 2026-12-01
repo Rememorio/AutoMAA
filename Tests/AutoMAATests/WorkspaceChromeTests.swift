@@ -555,6 +555,55 @@ struct WorkspaceChromeTests {
         #expect(zip(group.subitems, images).allSatisfy { $0.image === $1 })
     }
 
+    @Test("follow latest is an independent native toggle after log modes and uses the displayed log's binding")
+    func followsDisplayedLog() throws {
+        let chrome = WorkspaceChromeController()
+        let (window, root, nested) = makeNestedWindow(chrome: chrome, threeColumns: true)
+        defer { window.contentViewController = nil }
+        chrome.attach(to: window, splitController: root)
+        chrome.setDetailSplit(try #require(nested).splitView)
+        let modes = WorkspaceToolbarModes(options: [
+            .init(title: "运行结果", symbol: "checklist", help: "运行结果"),
+            .init(title: "完整日志", symbol: "list.bullet.rectangle", help: "完整日志")
+        ], selectedIndex: 1, select: { _ in })
+        var archived = false
+        let archivedBinding = Binding(get: { archived }, set: { archived = $0 })
+        chrome.setPage(title: "运行记录", actions: [], modes: modes, followsLatest: archivedBinding)
+        let follow = try #require(chrome.toolbar.items.first { $0.itemIdentifier == WorkspaceChromeController.followLatestID }
+            as? NSToolbarItemGroup)
+        let selectedMode = try #require(chrome.toolbar.items.first { $0.itemIdentifier == WorkspaceChromeController.detailID }
+            as? NSToolbarItemGroup)
+        layoutWindow(window)
+        #expect(try actionFrame("完整日志", in: window).maxX < actionFrame("跟随最新", in: window).minX)
+        #expect(follow.selectionMode == .selectAny)
+        #expect(follow.subitems.map(\.label) == ["跟随最新"])
+        #expect(!follow.isSelected(at: 0))
+        let toggle = try #require(actionElement("跟随最新", in: window))
+        _ = toggle.accessibilityPerformPress()
+        #expect(archived && follow.isSelected(at: 0))
+        #expect(selectedMode.selectedIndex == 1)
+        #expect(follow.subitems[0].toolTip?.contains("关闭") == true)
+        let overflow = try #require(follow.menuFormRepresentation)
+        #expect(overflow.title == "跟随最新" && overflow.state == .on)
+
+        archived = false
+        chrome.setPage(title: "运行记录", actions: [], modes: modes, followsLatest: archivedBinding)
+        #expect(!follow.isSelected(at: 0))
+        #expect(follow.subitems[0].toolTip?.contains("开启") == true)
+        chrome.setPage(title: "运行记录", actions: [], modes: modes)
+        #expect(!chrome.toolbar.items.contains { $0 === follow })
+        #expect(chrome.toolbar.items.contains { $0 === selectedMode })
+
+        var live = true
+        chrome.setPage(title: "运行记录", actions: [], followsLatest: Binding(get: { live }, set: { live = $0 }))
+        #expect(chrome.toolbar.items.contains { $0 === follow })
+        #expect(!chrome.toolbar.items.contains { $0 === selectedMode })
+        #expect(follow.isSelected(at: 0))
+        #expect(NSApp.sendAction(try #require(overflow.action), to: overflow.target, from: overflow))
+        #expect(!live && !archived && !follow.isSelected(at: 0))
+        #expect(overflow.state == .off)
+    }
+
     @Test("client detail actions keep their native positions when background stop appears and selection changes")
     func detailActionsRemainStableDuringBackgroundActivity() throws {
         let chrome = WorkspaceChromeController()

@@ -317,6 +317,12 @@ struct ActivityPresentationTests {
         #expect(summary.exceptions.map(\.id) == [foreign.id])
         let legacy = ActivityResultSummary(session: .init(id: "legacy", runID: nil, entries: entries))
         #expect(legacy.earlierFailuresByOutcome.isEmpty)
+
+        var tiedSuccess = done
+        tiedSuccess.timestamp = issue.timestamp
+        let tied = ActivityResultSummary(session: .init(id: "tied", runID: run, entries: [issue, tiedSuccess]))
+        #expect(tied.earlierFailuresByOutcome[done.id]?.map(\.id) == [issue.id])
+        #expect(tied.notices.isEmpty)
     }
 
     @Test("record selection preserves a visible object and prefers the latest history when idle")
@@ -455,6 +461,69 @@ struct ActivityPresentationTests {
         let completed = ActivityResultSummary(session: session([phase, final]))
         #expect(completed.accounts.flatMap(\.fightLines) == [ActivityResultLine(settled)])
         #expect(completed.accounts.allSatisfy { $0.unreportedFightPhases.isEmpty })
+    }
+
+    @Test("checkpoint skips and unfinished starts survive other tasks and only unfinished accounts get priority")
+    func supplementalAccountTasks() {
+        let healthy = UUID(), affected = UUID()
+        let skipped = LogEntry(level: .info, message: "账号「演示」：公开招募本轮已处理，已跳过",
+                               phase: .runningTask, accountID: healthy, task: .recruit)
+        let otherSkip = LogEntry(level: .info, message: "理智作战本轮已处理，已跳过", accountID: healthy, task: .fight)
+        let done = LogEntry(level: .success, message: "领取奖励已完成", phase: .runningTask, accountID: affected, task: .award)
+        let start = LogEntry(level: .info, message: "正在执行基建", phase: .runningTask, accountID: affected, task: .infrast)
+        let retry = LogEntry(level: .info, message: "账号「演示」：正在执行基建（重试 1）",
+                             phase: .runningTask, accountID: affected, task: .infrast)
+        let progress = LogEntry(level: .info, message: "准备调整设施", phase: .runningTask, accountID: affected, task: .infrast)
+        let stopped = LogEntry(level: .warning, message: "已安全停止", phase: .cancelled)
+        for terminal in [[], [stopped]] {
+            let summary = ActivityResultSummary(session: session([skipped, otherSkip, done, start, retry, progress] + terminal))
+            #expect(summary.accountsInDisplayOrder.map(\.id.account) == [affected, healthy])
+            #expect(summary.accounts[0].supplementalTasks.map(\.id) == [skipped.id, otherSkip.id])
+            #expect(summary.accounts[0].supplementalTasks.map(\.kind) == [.skipped, .skipped])
+            #expect(summary.accounts[0].handledTasks.isEmpty)
+            #expect(summary.accounts[1].handledTasks.map(\.id) == [done.id])
+            #expect(summary.accounts[1].supplementalTasks.map(\.id) == [retry.id])
+            #expect(summary.accounts[1].supplementalTasks.first?.kind == .unfinished)
+            #expect(summary.exceptions.isEmpty)
+            #expect(summary.generalEvents.map(\.id) == terminal.map(\.id))
+        }
+    }
+
+    @Test("recorded task outcomes supersede their starts; ordinary progress alone has no task outcome")
+    func supplementalTaskEvidence() {
+        let account = UUID()
+        let start = LogEntry(level: .info, message: "正在执行理智作战", phase: .runningTask, accountID: account, task: .fight)
+        let settled = FightResult(status: .completed, stage: "Annihilation", times: 1)
+        let phase = LogEntry(level: .info, message: "剿灭已完成", phase: .runningTask, accountID: account, task: .fight,
+                             executedFightPhases: [settled])
+        let warning = LogEntry(level: .warning, message: "账号提醒", accountID: account)
+        let partial = ActivityResultSummary(session: session([start, phase, warning]))
+        #expect(partial.accounts.first?.supplementalTasks.map(\.id) == [start.id])
+        #expect(partial.accounts.first?.fightLines == [ActivityResultLine(settled)])
+        #expect(partial.eventsByAccount.values.flatMap { $0 }.map(\.id) == [warning.id])
+        #expect(partial.notices.isEmpty)
+
+        let fallback = LogEntry(level: .warning, message: "账号「演示」：ZZ-1 无法进入，改试 1-7", phase: .runningTask,
+                                accountID: account, task: .fight, fightResult: .init(status: .failed, reason: .stageUnavailable))
+        let selecting = ActivityResultSummary(session: session([start, phase, fallback]))
+        #expect(selecting.accounts.first?.outcomes.isEmpty == true)
+        #expect(selecting.accounts.first?.supplementalTasks.map(\.id) == [start.id])
+        #expect(selecting.accounts.first?.fightLines == [ActivityResultLine(settled)])
+        #expect(selecting.eventsByAccount.values.flatMap { $0 }.map(\.id) == [fallback.id])
+
+        let final = LogEntry(level: .success, message: "理智作战已完成", phase: .runningTask, accountID: account, task: .fight,
+                             fightResult: settled, executedFightPhases: [settled])
+        let finished = ActivityResultSummary(session: session([start, phase, final]))
+        #expect(finished.accounts.first?.supplementalTasks.isEmpty == true)
+        #expect(finished.accounts.first?.handledTasks.map(\.id) == [final.id])
+        #expect(finished.accounts.first?.fightLines == [ActivityResultLine(settled)])
+
+        let preparation = LogEntry(level: .info, message: "正在准备账号", accountID: account)
+        let other = LogEntry(level: .info, message: "正在执行基建前的检查", phase: .runningTask, accountID: account, task: .infrast)
+        let progress = ActivityResultSummary(session: session([preparation, other]))
+        #expect(progress.accounts.first?.outcomes.isEmpty == true)
+        #expect(progress.accounts.first?.supplementalTasks.isEmpty == true)
+        #expect(progress.exceptions.isEmpty)
     }
 
     private func session(_ entries: [LogEntry]) -> ActivitySession {

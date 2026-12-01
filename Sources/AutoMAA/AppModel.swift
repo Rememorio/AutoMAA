@@ -144,7 +144,17 @@ final class AppModel: ObservableObject {
     @Published var activityFilter: ActivityFilter = .all
     @Published var activityRecordSection = ActivityRecordSection.results
     @Published var activityOnlyWarnings = false
-    @Published var activitySelection: ActivityWorkspaceSelection?
+    @Published var activityFollowsLatest = false
+    @Published var activitySelection: ActivityWorkspaceSelection? {
+        didSet {
+            guard oldValue != activitySelection else { return }
+            activityFollowsLatest = activitySelection?.isLiveLog == true
+            if let focus = activityLogFocus, activitySelection != .session(focus.sessionID) {
+                activityLogFocus = nil
+            }
+        }
+    }
+    @Published private(set) var activityLogFocus: ActivityNavigationRequest?
     @Published var planWorkspaceSelections: [UUID: PlanWorkspaceSelection] = [:]
     @Published var fightRecoveryDestination: FightRecoveryDestination?
     @Published var clientsSelection: ClientWorkspaceSelection? {
@@ -733,6 +743,7 @@ final class AppModel: ObservableObject {
             self.runningRunID = nil
             self.workflowTask = nil
             self.reloadActivityHistory()
+            self.archiveFollowedActivity(runID: completedRunID, planID: planID)
             self.reloadFightStageMemory()
             _ = self.saveNow(showConfirmation: false)
             await self.postImportantNotification(for: report, planID: planID)
@@ -1593,6 +1604,7 @@ final class AppModel: ObservableObject {
                 maaUpdateActivity = nil
             } else {
                 activityNavigationRequest = nil
+                activityLogFocus = nil
                 switch activitySelection {
                 case .session, .task: activitySelection = nil
                 default: break
@@ -1639,6 +1651,27 @@ final class AppModel: ObservableObject {
         }
         planWorkspaceSelections[plan.id, default: .init(plan: plan)].showSettings(for: .fight)
         selection = .plan(step.planID)
+    }
+
+    func showTaskLog(for planID: UUID, task: TaskKind) {
+        reloadActivityHistory()
+        guard let plan = configuration.plans.first(where: { $0.id == planID }) else { return }
+        let statuses = taskStatuses(for: plan)
+        if statuses.isPreparingRound || statuses.status(for: task) == .running {
+            openFullLog(nil)
+            return
+        }
+        let progress = continuation(for: planID)
+        let target = PlanTaskRecordTarget(planID: planID, roundID: progress.roundID, task: task, focusedStep: nil)
+        let sessions = ActivityHistory.sessions(from: activityEntries)
+        guard let event = target.logEvent(in: sessions, statuses: statuses, continuation: progress,
+                                          isCurrentRun: isWorkflowRunning && activePlanID == planID,
+                                          weeklyState: weeklyAnnihilation, at: currentDate),
+              let session = sessions.first(where: { $0.id == event.sessionID }) else {
+            showFeedback("没有找到本轮「\(task.title)」对应的日志")
+            return
+        }
+        openFullLog(session, entryID: event.entry.id)
     }
 
     func showTaskRecord(for planID: UUID, task: TaskKind? = nil, focusing step: WorkflowStep? = nil) {
@@ -1692,6 +1725,7 @@ final class AppModel: ObservableObject {
 
     func showAllActivity() {
         activityNavigationRequest = nil
+        activityLogFocus = nil
         activitySearch = ""
         activityFilter = .all
         if case .task = activitySelection { activitySelection = nil }
@@ -1704,10 +1738,12 @@ final class AppModel: ObservableObject {
             return
         }
         activityNavigationRequest = nil
+        activityLogFocus = nil
         activitySearch = ""
         activityFilter = .all
         if isWorkflowRunning {
             activitySelection = activePlanID.map(ActivityWorkspaceSelection.plan) ?? .backgroundRun
+            activityFollowsLatest = true
         }
         selection = .activity
     }
@@ -1735,31 +1771,60 @@ final class AppModel: ObservableObject {
             showFeedback("这个方案还没有运行记录")
             return
         }
-        activityRecordSection = .process
-        activityOnlyWarnings = false
-        if let session = snapshot.displayedSession {
-            openActivitySession(session)
-        } else {
-            showCurrentActivity()
-        }
+        openFullLog(snapshot.displayedSession)
     }
 
-    func showActivityLog(sessionID: String, entryID: UUID) {
+    func showActivityLog(sessionID: String, entryID: UUID, sourceTask: PlanTaskRecordTarget? = nil) {
         reloadActivityHistory()
         guard let session = ActivityHistory.sessions(from: activityEntries).first(where: { $0.id == sessionID }),
               !session.isStandaloneMaintenance, session.entries.contains(where: { $0.id == entryID }) else {
             showFeedback("这条日志已被清除")
             return
         }
-        activityRecordSection = .process
-        activityOnlyWarnings = false
-        openActivitySession(session, entryID: entryID)
+        openFullLog(session, entryID: entryID, sourceTask: sourceTask)
     }
 
-    private func openActivitySession(_ session: ActivitySession, entryID: UUID? = nil) {
+    private func openFullLog(_ session: ActivitySession?, entryID: UUID? = nil, sourceTask: PlanTaskRecordTarget? = nil) {
+        activityRecordSection = .process
+        activityOnlyWarnings = false
+        if let session { openActivitySession(session, entryID: entryID, sourceTask: sourceTask) }
+        else { showCurrentActivity() }
+    }
+
+    func activityDestination(for session: ActivitySession) -> ActivityWorkspaceSelection {
+        guard isWorkflowRunning, let runID = activeRunID, session.runID == runID else { return .session(session.id) }
+        if let planID = activePlanID, configuration.plans.contains(where: { $0.id == planID }) { return .plan(planID) }
+        return .backgroundRun
+    }
+
+    func matchesActivityFilters(_ session: ActivitySession) -> Bool {
+        activityFilter.includes(session) && ActivitySearch.matches(session, query: activitySearch,
+            title: ActivityRecordPresentation.title(session, plans: configuration.plans),
+            context: { ActivityRecordPresentation.context($0, clients: configuration.clients) })
+    }
+
+    private func archiveFollowedActivity(runID: UUID?, planID: UUID?) {
+        guard selection == .activity, activityFollowsLatest, activityNavigationRequest == nil, let runID else { return }
+        switch activitySelection {
+        case let .plan(selectedPlan) where selectedPlan == planID: break
+        case .backgroundRun: break
+        default: return
+        }
+        guard let session = ActivityHistory.sessions(from: activityEntries.filter { $0.runID == runID }).first,
+              !session.isStandaloneMaintenance, matchesActivityFilters(session) else { return }
+        activityRecordSection = .process
+        activitySelection = .session(session.id)
+        activityFollowsLatest = true
+    }
+
+    private func openActivitySession(_ session: ActivitySession, entryID: UUID? = nil, sourceTask: PlanTaskRecordTarget? = nil) {
         activitySearch = ""
         activityFilter = .all
-        activityNavigationRequest = .init(sessionID: session.id, entryID: entryID)
+        let request = ActivityNavigationRequest(sessionID: session.id, entryID: entryID, sourceTask: sourceTask)
+        activityNavigationRequest = request
+        activitySelection = activityDestination(for: session)
+        activityLogFocus = entryID == nil ? nil : request
+        activityFollowsLatest = entryID == nil && activitySelection?.isLiveLog == true
         selection = .activity
     }
 
@@ -2288,7 +2353,7 @@ final class AppModel: ObservableObject {
             return
         }
         guard ProcessLock.isHeld(at: directories.lock) else {
-            let ended = externalRunState != nil
+            let ended = externalRunState
             if isCancellingRun, let runID = externalRunState?.runID {
                 if let terminal = activityEntries.last(where: { $0.runID == runID }),
                    terminal.phase == .cancelled || terminal.phase == .failed {
@@ -2298,7 +2363,8 @@ final class AppModel: ObservableObject {
             }
             externalRunState = nil
             isCancellingRun = false
-            if ended {
+            if let ended {
+                archiveFollowedActivity(runID: ended.runID, planID: ended.planID)
                 resumeAutomaticApplicationUpdateIfNeeded()
                 resumeAutomaticMAAUpdateIfNeeded()
             }
@@ -2310,6 +2376,7 @@ final class AppModel: ObservableObject {
             identity == nil || entry.runID == identity?.runID ? entry : nil
         }
         isCancellingRun = identity.map { control.isStopRequested(for: $0) } ?? false
+        let previous = externalRunState
         externalRunState = ExternalRunState(
             runID: identity?.runID ?? latest?.runID,
             planID: identity?.planID ?? latest?.planID,
@@ -2318,6 +2385,9 @@ final class AppModel: ObservableObject {
             message: isCancellingRun ? "正在安全停止并释放当前连接" : latest?.message ?? "定时任务正在启动",
             progress: latest?.progress ?? 0
         )
+        if let previous, previous.runID != externalRunState?.runID {
+            archiveFollowedActivity(runID: previous.runID, planID: previous.planID)
+        }
     }
 
     private func latestExternalRunEntry() -> LogEntry? {

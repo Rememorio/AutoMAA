@@ -30,8 +30,9 @@ struct WorkspaceToolbarModes {
 extension View {
     func workspaceToolbar(for page: SidebarSelection, title: String, actions: [WorkspaceToolbarAction] = [],
                           detailActions: [WorkspaceToolbarAction] = [],
-                          modes: WorkspaceToolbarModes? = nil) -> some View {
-        background(WorkspaceToolbarAttachment(page: page, title: title, actions: actions, detailActions: detailActions, modes: modes)
+                          modes: WorkspaceToolbarModes? = nil, followsLatest: Binding<Bool>? = nil) -> some View {
+        background(WorkspaceToolbarAttachment(page: page, title: title, actions: actions, detailActions: detailActions,
+                                              modes: modes, followsLatest: followsLatest)
             .frame(width: 0, height: 0))
     }
 }
@@ -43,11 +44,13 @@ private struct WorkspaceToolbarAttachment: NSViewRepresentable {
     let actions: [WorkspaceToolbarAction]
     let detailActions: [WorkspaceToolbarAction]
     let modes: WorkspaceToolbarModes?
+    let followsLatest: Binding<Bool>?
 
     func makeNSView(context: Context) -> NSView { NSView() }
 
     func updateNSView(_ view: NSView, context: Context) {
-        chrome?.setPage(for: page, title: title, actions: actions, detailActions: detailActions, modes: modes)
+        chrome?.setPage(for: page, title: title, actions: actions, detailActions: detailActions, modes: modes,
+                        followsLatest: followsLatest)
     }
 }
 
@@ -65,6 +68,7 @@ final class WorkspaceChromeController: NSObject, NSToolbarDelegate {
     static let titleID = NSToolbarItem.Identifier("AutoMAA.PageTitle")
     static let detailDividerID = NSToolbarItem.Identifier("AutoMAA.DetailDivider")
     static let detailID = NSToolbarItem.Identifier("AutoMAA.DetailControls")
+    static let followLatestID = NSToolbarItem.Identifier("AutoMAA.FollowLatest")
     static let runID = NSToolbarItem.Identifier("AutoMAA.RunControls")
     static let resumeID = NSToolbarItem.Identifier("AutoMAA.ResumeControl")
     static let stopID = NSToolbarItem.Identifier("AutoMAA.StopControl")
@@ -83,6 +87,19 @@ final class WorkspaceChromeController: NSObject, NSToolbarDelegate {
     private var actionTargets: [String: WorkspaceToolbarTarget] = [:]
     private var modes: WorkspaceToolbarModes?
     private var modesGroup: NSToolbarItemGroup?
+    private var followsLatest: Binding<Bool>?
+    private lazy var followLatestItem: NSToolbarItemGroup = {
+        let title = "跟随最新"
+        let group = NSToolbarItemGroup(itemIdentifier: Self.followLatestID,
+            images: [symbol("arrow.down.to.line", title)], selectionMode: .selectAny, labels: [title],
+            target: self, action: #selector(toggleFollowLatest(_:)))
+        configure(group)
+        group.label = title
+        let overflow = NSMenuItem(title: title, action: #selector(toggleFollowLatest(_:)), keyEquivalent: "")
+        overflow.target = self
+        group.menuFormRepresentation = overflow
+        return group
+    }()
     private var resumeTarget: PlanResumeTarget?
     private var runPresentation = WorkspaceRunControlState.Presentation.hidden
     private var expectsColumns: Bool?
@@ -166,7 +183,7 @@ final class WorkspaceChromeController: NSObject, NSToolbarDelegate {
     }
 
     func setPage(for page: SidebarSelection? = nil, title: String, actions: [WorkspaceToolbarAction], detailActions: [WorkspaceToolbarAction] = [],
-                 modes: WorkspaceToolbarModes? = nil) {
+                 modes: WorkspaceToolbarModes? = nil, followsLatest: Binding<Bool>? = nil) {
         // The outgoing hosting view can still update after its replacement has installed its toolbar.
         if let page, let selection = model?.selection {
             switch selection {
@@ -184,6 +201,8 @@ final class WorkspaceChromeController: NSObject, NSToolbarDelegate {
         self.detailActions = detailActions
         for action in actions + detailActions { updatePageItem(action) }
         updateModes(modes)
+        self.followsLatest = followsLatest
+        if let followsLatest { updateFollowLatest(isOn: followsLatest.wrappedValue) }
         updateTitleWidth()
         reconcileItems()
     }
@@ -245,9 +264,13 @@ final class WorkspaceChromeController: NSObject, NSToolbarDelegate {
         if detailSplit != nil { ids.append(Self.detailDividerID) }
         if detailSplit != nil { ids += detailActions.map { pageID($0.id) } }
         if runPresentation == .plan { ids += [Self.runID, Self.resumeID] }
-        if detailSplit != nil, modesGroup != nil {
+        if detailSplit != nil, modesGroup != nil || followsLatest != nil {
             if runPresentation == .stop { ids += [Self.stopID, .space] }
-            ids.append(Self.detailID)
+            if modesGroup != nil { ids.append(Self.detailID) }
+            if followsLatest != nil {
+                if modesGroup != nil { ids.append(.space) }
+                ids.append(Self.followLatestID)
+            }
         } else if runPresentation == .stop {
             ids += [.space, Self.stopID]
         }
@@ -387,6 +410,21 @@ final class WorkspaceChromeController: NSObject, NSToolbarDelegate {
         modes.select(index)
     }
 
+    private func updateFollowLatest(isOn: Bool) {
+        followLatestItem.setSelected(isOn, at: 0)
+        followLatestItem.menuFormRepresentation?.state = isOn ? .on : .off
+        let help = isOn ? "关闭跟随最新，停在当前位置" : "开启跟随最新，滚动到最新日志"
+        followLatestItem.toolTip = help
+        updateSegment(followLatestItem, index: 0, enabled: true, help: help)
+    }
+
+    @objc private func toggleFollowLatest(_ sender: Any?) {
+        guard let followsLatest else { return }
+        let next = !followsLatest.wrappedValue
+        followsLatest.wrappedValue = next
+        updateFollowLatest(isOn: next)
+    }
+
     private func symbol(_ name: String, _ title: String) -> NSImage {
         NSImage(systemSymbolName: name, accessibilityDescription: title) ?? NSImage()
     }
@@ -424,6 +462,7 @@ final class WorkspaceChromeController: NSObject, NSToolbarDelegate {
         if id == Self.resumeID { return resumeItem }
         if id == Self.stopID { return stopItem }
         if id == Self.detailID { return modesGroup }
+        if id == Self.followLatestID { return followLatestItem }
         if let item = pageItems[id] { return item }
         let item = NSToolbarItem(itemIdentifier: id)
         switch id {

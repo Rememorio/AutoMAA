@@ -5,6 +5,7 @@ struct ActivityNavigationRequest: Identifiable, Equatable {
     let id = UUID()
     let sessionID: String
     var entryID: UUID? = nil
+    var sourceTask: PlanTaskRecordTarget?
 }
 
 struct ActivityTaskRecordEvidence {
@@ -50,8 +51,7 @@ struct ActivityTaskRecordEvidence {
             for entry in session.entries where entry.planID == target.planID && entry.roundID == round && entry.task == target.task {
                 guard let client = entry.clientID, let account = entry.accountID else { continue }
                 let step = WorkflowStep(planID: target.planID, clientID: client, accountID: account, task: target.task)
-                let checkpoint = entry.isCarriedForwardFight || (entry.level == .info &&
-                    entry.accountResultMessage == target.task.title + "本轮已处理，已跳过")
+                let checkpoint = entry.isCarriedForwardFight || entry.isResolvedCheckpointSkip
                 let candidate = Event(sessionID: session.id, entry: entry, isCheckpoint: checkpoint)
                 if !checkpoint, let weekly = weeklyAttempts[step],
                    weekly.result.kind == .annihilation || weekly.result.reason == .navigationUnavailable
@@ -79,6 +79,18 @@ struct ActivityTaskRecordEvidence {
 }
 
 extension LogEntry {
+    var isResolvedCheckpointSkip: Bool {
+        guard level == .info, let task else { return false }
+        return accountResultMessage == task.title + "本轮已处理，已跳过"
+    }
+
+    fileprivate var recordsTaskOutcome: Bool {
+        if task == .fight, phase == .runningTask, level == .warning, let fightResult,
+           FightStagePolicy.canChangeStage(after: fightResult),
+           accountResultMessage.contains(" 无法进入，改试 ") { return false }
+        return level == .success || level == .error || fightResult != nil
+    }
+
     var isHandledTaskOutcome: Bool {
         guard task != nil, !isCarriedForwardFight, level != .warning, level != .error else { return false }
         return fightResult?.isResolved ?? (level == .success)
@@ -266,9 +278,36 @@ struct ActivityAccountID: Hashable {
 }
 
 struct ActivityAccountSummary: Identifiable {
+    struct SupplementalTask: Identifiable {
+        enum Kind { case skipped, unfinished }
+
+        let entry: LogEntry
+        let kind: Kind
+        let title: String
+        var id: UUID { entry.id }
+
+        init?(_ entry: LogEntry, task: TaskKind) {
+            guard entry.level == .info, entry.phase == nil || entry.phase == .runningTask else { return nil }
+            if entry.isResolvedCheckpointSkip {
+                kind = .skipped
+                title = task.title + " · 本次已跳过"
+            } else {
+                let message = entry.accountResultMessage
+                let start = "正在执行" + task.title
+                let retry = start + "（重试 "
+                guard message == start || (message.hasPrefix(retry) && message.hasSuffix("）") &&
+                    (Int(message.dropFirst(retry.count).dropLast()) ?? 0) > 0) else { return nil }
+                kind = .unfinished
+                title = task.title + " · 未记录结果"
+            }
+            self.entry = entry
+        }
+    }
+
     let id: ActivityAccountID
     let lastEvent: LogEntry
     let outcomes: [LogEntry]
+    let supplementalTasks: [SupplementalTask]
     let unreportedFightPhases: [FightResult]
 
     var fight: LogEntry? { outcomes.first { $0.task == .fight } }
@@ -277,7 +316,7 @@ struct ActivityAccountSummary: Identifiable {
     }
     var handledTasks: [LogEntry] { outcomes.filter(\.isHandledTaskOutcome) }
     var exceptions: [LogEntry] {
-        if outcomes.isEmpty { return lastEvent.isSettledPhaseEvent ? [] : [lastEvent] }
+        if outcomes.isEmpty { return lastEvent.level == .warning || lastEvent.level == .error ? [lastEvent] : [] }
         return outcomes.filter { !$0.isHandledTaskOutcome }
     }
 
@@ -303,10 +342,15 @@ struct ActivityAccountSummary: Identifiable {
             guard let values = entries[id], let last = values.last else { return nil }
             // Use recorded task outcomes; never infer completion from an informational progress message.
             var outcomes: [TaskKind: Int] = [:]
+            var supplemental: [TaskKind: (index: Int, task: SupplementalTask)] = [:]
             for (index, entry) in values.enumerated() {
-                guard let task = entry.task,
-                      entry.level == .success || entry.level == .error || entry.fightResult != nil else { continue }
-                outcomes[task] = index
+                guard let task = entry.task else { continue }
+                if entry.recordsTaskOutcome {
+                    outcomes[task] = index
+                    supplemental[task] = nil
+                } else if let evidence = SupplementalTask(entry, task: task) {
+                    supplemental[task] = (index, evidence)
+                }
             }
             let fight = outcomes[.fight].map { values[$0] }
             var unreported: [FightResult] = []
@@ -318,6 +362,7 @@ struct ActivityAccountSummary: Identifiable {
                 }
             }
             return Self(id: id, lastEvent: last, outcomes: outcomes.values.sorted().map { values[$0] },
+                        supplementalTasks: supplemental.values.sorted { $0.index < $1.index }.map(\.task),
                         unreportedFightPhases: unreported)
         }
     }
@@ -457,7 +502,10 @@ struct ActivityResultSummary {
     var exceptions: [LogEntry] { accounts.flatMap(\.exceptions) }
 
     var accountsInDisplayOrder: [ActivityAccountSummary] {
-        accounts.filter { eventsByAccount[$0.id] != nil } + accounts.filter { eventsByAccount[$0.id] == nil }
+        func needsAttention(_ account: ActivityAccountSummary) -> Bool {
+            eventsByAccount[account.id] != nil || account.supplementalTasks.contains { $0.kind == .unfinished }
+        }
+        return accounts.filter(needsAttention) + accounts.filter { !needsAttention($0) }
     }
 
     init(session: ActivitySession) {
@@ -468,8 +516,11 @@ struct ActivityResultSummary {
         let successfulTasks = accounts.flatMap(\.outcomes).filter {
             $0.level == .success && ($0.fightResult == nil || $0.fightResult?.status == .completed)
         }
+        var upcomingSuccesses = Set(successfulTasks.map(\.id))
         var earlierFailures: [UUID: [LogEntry]] = [:]
         notices = session.entries.filter { entry in
+            // Persisted timestamps have whole-second precision. The event order distinguishes tied attempts.
+            upcomingSuccesses.remove(entry.id)
             guard entry.level == .warning || entry.level == .error, entry.phase != .completed else { return false }
             if shown.contains(where: { previous in
                 previous.clientID == entry.clientID && previous.accountID == entry.accountID
@@ -482,7 +533,7 @@ struct ActivityResultSummary {
                entry.clientID != nil, entry.accountID != nil, entry.task != nil,
                entry.level == .error || entry.fightResult?.status == .failed,
                let outcome = successfulTasks.first(where: {
-                   $0.runID == runID && $0.phase == .runningTask && $0.timestamp > entry.timestamp
+                   $0.runID == runID && $0.phase == .runningTask && upcomingSuccesses.contains($0.id)
                        && $0.clientID == entry.clientID && $0.accountID == entry.accountID && $0.task == entry.task
                }) {
                 earlierFailures[outcome.id, default: []].append(entry)

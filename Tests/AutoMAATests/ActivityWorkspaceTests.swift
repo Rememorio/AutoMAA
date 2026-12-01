@@ -1,11 +1,197 @@
 import AutoMAAKit
 import Combine
 import Foundation
+import PDFKit
+import SwiftUI
 import Testing
 @testable import AutoMAA
 
 @Suite("Activity workspace")
 struct ActivityWorkspaceTests {
+    enum ReaderChoice: CaseIterable { case paused, otherRecord, otherPage, filtered, navigating, maintenance }
+
+    @Test("archiving a run respects the visible page, reader's selection, filters and explicit navigation", arguments: ReaderChoice.allCases)
+    @MainActor
+    func archiveRespectsReader(_ choice: ReaderChoice) throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = makeModel(root: root)
+        let plan = model.configuration.plans[0].id, run = UUID(), other = UUID()
+        let history = HistoryStore(directories: model.directories)
+        history.append(.init(timestamp: .now.addingTimeInterval(-60), level: .success, message: "较早记录",
+                             runID: other, phase: .completed, planID: plan))
+        var lock: ProcessLock? = try ProcessLock(url: model.directories.lock)
+        #expect(lock != nil)
+        let maintenance = choice == .maintenance
+        history.append(.init(level: .info, message: "开始", runID: run,
+                             phase: maintenance ? .updating : .runningTask, planID: maintenance ? nil : plan))
+        model.reloadActivityHistory()
+        model.showCurrentActivity()
+        switch choice {
+        case .paused: model.activityFollowsLatest = false
+        case .otherRecord: model.activitySelection = .session("run-" + other.uuidString.lowercased())
+        case .otherPage: model.selection = .overview
+        case .filtered: model.activityFilter = .failed
+        case .navigating: model.showActivity(runID: run)
+        case .maintenance: break
+        }
+        let page = model.selection, record = model.activitySelection, follows = model.activityFollowsLatest
+        let navigation = model.activityNavigationRequest
+        lock = nil
+        model.reloadActivityHistory()
+        #expect(model.selection == page && model.activitySelection == record)
+        #expect(model.activityRecordSection == .results && model.activityFollowsLatest == follows)
+        #expect(model.activityNavigationRequest == navigation)
+    }
+
+    @Test("a followed live run stays on its own full log when its list row moves into history", arguments: [false, true])
+    @MainActor
+    func archiveFollowedLiveRun(replacement: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = makeModel(root: root)
+        let plan = model.configuration.plans[0].id
+        let history = HistoryStore(directories: model.directories)
+        let control = WorkflowRunControl(directories: model.directories)
+        var lock: ProcessLock? = try ProcessLock(url: model.directories.lock)
+        let identity = WorkflowRunIdentity(runID: UUID(), planID: plan, lockID: try #require(lock).identity)
+        try control.activate(identity)
+        history.append(.init(level: .info, message: "正在执行基建", runID: identity.runID, phase: .runningTask, planID: plan))
+        model.reloadActivityHistory()
+        model.showCurrentActivity()
+
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: WorkspaceLayout.defaultSize),
+                              styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.contentViewController = NSHostingController(rootView: ActivityView().environmentObject(model))
+        window.orderBack(nil)
+        defer { window.orderOut(nil); window.contentViewController = nil; window.close() }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.activitySelection == .plan(plan))
+        #expect(model.activityFollowsLatest && model.activityRecordSection == .results)
+        history.append(.init(level: .success, message: "流程已结束", runID: identity.runID, phase: .completed, planID: plan))
+        history.append(.init(timestamp: .now.addingTimeInterval(5), level: .success, message: "另一轮的记录",
+                             runID: UUID(), phase: .completed, planID: plan))
+        control.finish(identity)
+        lock = nil
+        if replacement {
+            lock = try ProcessLock(url: model.directories.lock)
+            try control.activate(.init(runID: UUID(), planID: plan, lockID: try #require(lock).identity))
+        }
+        model.reloadActivityHistory()
+        let archived = ActivityWorkspaceSelection.session("run-" + identity.runID.uuidString.lowercased())
+        #expect(model.activitySelection == archived && model.activityRecordSection == .process && model.activityFollowsLatest)
+        try await Task.sleep(for: .milliseconds(180))
+        #expect(model.activitySelection == archived && model.activityRecordSection == .process && model.activityFollowsLatest)
+        withExtendedLifetime(lock) {}
+    }
+
+    @Test("live and historical logs keep the reader's place until follow is explicitly enabled", arguments: [false, true])
+    @MainActor
+    func logViewportFollowsLatest(live: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = makeModel(root: root)
+        let run = UUID()
+        var entries = (0..<64).map { LogEntry(level: .info, message: "日志 \($0)", runID: run) }
+        let navigation = ActivityNavigationRequest(sessionID: "example", entryID: entries[16].id)
+        let follows = Binding(get: { model.activityFollowsLatest }, set: { model.activityFollowsLatest = $0 })
+        func content() -> AnyView {
+            if live {
+                return AnyView(ActivityLiveLog(entries: entries, navigation: navigation, followsLatest: follows).environmentObject(model))
+            }
+            let session = ActivitySession(id: navigation.sessionID, runID: run, entries: entries)
+            return AnyView(ActivityRecordDetail(session: session, title: "测试", section: .process, navigation: navigation,
+                                                followsLatest: follows).environmentObject(model))
+        }
+
+        _ = NSApplication.shared
+        let size = CGSize(width: 480, height: 320)
+        let window = NSWindow(contentRect: .init(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: true)
+        let host = NSHostingController(rootView: content())
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.contentViewController = host
+        window.setContentSize(size)
+        window.orderBack(nil)
+        defer { window.orderOut(nil); window.contentViewController = nil; window.close() }
+
+        func scrollView(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+        }
+        func waitFor(_ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            try #require(condition())
+        }
+        try await waitFor { scrollView(in: host.view) != nil }
+        let scroll = try #require(scrollView(in: host.view))
+        let document = try #require(scroll.documentView)
+        func distanceToEnd() -> CGFloat { document.bounds.maxY - scroll.documentVisibleRect.maxY }
+
+        try await waitFor { scroll.documentVisibleRect.minY > 0 && distanceToEnd() > size.height }
+        model.activityFollowsLatest = true
+        try await waitFor { distanceToEnd() <= 16 }
+        #expect(model.activityFollowsLatest)
+        let beforeWheel = scroll.documentVisibleRect.minY
+        let wheelDistance: Int32 = 480
+        let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                         wheel1: wheelDistance, wheel2: 0, wheel3: 0))
+        let event = try #require(NSEvent(cgEvent: wheel))
+        scroll.scrollWheel(with: event)
+        try await waitFor {
+            !model.activityFollowsLatest && abs(beforeWheel - scroll.documentVisibleRect.minY - CGFloat(wheelDistance)) <= 1
+        }
+        let readingPosition = scroll.documentVisibleRect.minY
+        let previousHeight = document.bounds.height
+        entries.append(.init(level: .info, message: "后续日志", runID: run))
+        host.rootView = content()
+        try await waitFor { document.bounds.height > previousHeight }
+        #expect(abs(scroll.documentVisibleRect.minY - readingPosition) <= 1)
+        model.activityFollowsLatest = true
+        try await waitFor { distanceToEnd() <= 16 }
+        let followedHeight = document.bounds.height
+        entries.append(.init(level: .info, message: "最新日志", runID: run))
+        host.rootView = content()
+        try await waitFor { document.bounds.height > followedHeight && distanceToEnd() <= 16 }
+    }
+
+    @Test("a history record opens with task outcomes and fight drops visible and diagnostics collapsed")
+    @MainActor
+    func historyShowsResultsWithoutExpandingAccounts() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = makeModel(root: root)
+        let plan = model.configuration.plans[0], client = model.configuration.clients[0]
+        let account = client.accounts[0].id, run = UUID()
+        let fight = FightResult(status: .completed, stage: "1-7", times: 2, totalDrops: "源岩 × 3", kind: .regular)
+        let diagnostic = "diagnostic-output-line"
+        let history = HistoryStore(directories: model.directories)
+        history.append(.init(level: .success, message: "理智作战已完成",
+            details: Array(repeating: diagnostic, count: 4).joined(separator: "\n"),
+            runID: run, phase: .runningTask, planID: plan.id, clientID: client.id,
+            accountID: account, task: .fight, fightResult: fight))
+        history.append(.init(level: .success, message: "领取奖励已完成", runID: run, phase: .runningTask,
+            planID: plan.id, clientID: client.id, accountID: account, task: .award))
+        model.reloadActivityHistory()
+        model.selection = .activity
+        let session = try #require(ActivityHistory.sessions(from: model.activityEntries).first)
+        let content = ActivitySessionContents(session: session, section: model.activityRecordSection)
+            .environmentObject(model)
+            .disclosureGroupStyle(FullWidthDisclosureStyle())
+            .frame(width: 440)
+        let rendered = try renderedText(of: content).filter { !$0.isWhitespace }
+        #expect(rendered.contains(client.accounts[0].displayName))
+        #expect(rendered.contains("1-7×2次"))
+        #expect(rendered.contains("源岩×3"))
+        #expect(rendered.contains("领取奖励"))
+        #expect(rendered.contains("诊断详情"))
+        #expect(!rendered.contains(diagnostic))
+    }
+
     @Test("a task record deep link clears incompatible history filters and preserves plan settings selection")
     @MainActor
     func pendingWorkNavigationReplacesHistoricalSelection() throws {
@@ -48,11 +234,123 @@ struct ActivityWorkspaceTests {
                 runID: UUID(), phase: .runningTask, planID: plan.id, clientID: client.id, accountID: accountID,
                 task: .infrast, roundID: round.id))
             model.reloadActivityHistory()
-            model.showTaskRecord(for: plan.id, task: .infrast)
+            model.activityOnlyWarnings = true
+            model.showTaskLog(for: plan.id, task: .infrast)
             #expect(model.selection == .activity && model.activitySelection == .plan(plan.id))
+            #expect(model.activityRecordSection == .process && !model.activityOnlyWarnings)
+            #expect(model.activityFollowsLatest)
+            let session = try #require(ActivityHistory.sessions(from: model.activityEntries).first)
+            let entry = try #require(session.entries.first)
+            model.showActivityLog(sessionID: session.id, entryID: entry.id)
+            #expect(model.activitySelection == .plan(plan.id) && !model.activityFollowsLatest)
+            model.showCurrentActivity()
+            #expect(model.activityFollowsLatest && model.activityLogFocus == nil)
             model.showTaskRecord(for: plan.id, task: .fight)
             #expect(model.activitySelection == .task(.init(planID: plan.id, roundID: round.id, task: .fight, focusedStep: nil)))
         }
+    }
+
+    @Test("a task status opens the matching account and attempt directly in the full log")
+    @MainActor
+    func taskLogSelectsExecutionEvidence() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = makeModel(root: root)
+        model.configuration.clients[0].accounts.append(.init(name: "第二个测试账号"))
+        let plan = model.configuration.plans[0], client = model.configuration.clients[0]
+        let original = UUID(), resume = UUID()
+        let now = Date()
+        var state = ExecutionState(dateKey: ExecutionStateStore.todayKey)
+        let round = state.startRound(for: plan.id, at: now)
+        let first = WorkflowStep(planID: plan.id, clientID: client.id, accountID: client.accounts[0].id, task: .recruit)
+        let second = WorkflowStep(planID: plan.id, clientID: client.id, accountID: client.accounts[1].id, task: .recruit)
+        let history = HistoryStore(directories: model.directories)
+        let store = ExecutionStateStore(directories: model.directories)
+        func log(_ step: WorkflowStep, run: UUID, level: LogLevel, message: String, after seconds: Int,
+                 roundID: UUID) -> LogEntry {
+            .init(timestamp: now.addingTimeInterval(TimeInterval(seconds)), level: level, message: message,
+                  runID: run, phase: .runningTask, planID: plan.id, clientID: client.id,
+                  accountID: step.accountID, task: .recruit, roundID: roundID)
+        }
+        let failed = log(first, run: original, level: .error, message: "招募失败", after: 0, roundID: round.id)
+        let done = log(second, run: original, level: .success, message: "招募完成", after: 1, roundID: round.id)
+        history.append(failed)
+        history.append(done)
+        state.completedSteps.insert(second.key)
+        try store.save(state)
+        model.activityOnlyWarnings = true
+        model.activitySearch = "其他方案"
+        model.activityFilter = .failed
+        model.showTaskLog(for: plan.id, task: .recruit)
+        #expect(model.selection == .activity)
+        #expect(model.activityRecordSection == .process && !model.activityOnlyWarnings)
+        #expect(model.activitySearch.isEmpty && model.activityFilter == .all)
+        #expect(model.activityNavigationRequest?.entryID == failed.id)
+        #expect(model.activitySelection == .session("run-" + original.uuidString.lowercased()))
+
+        let retried = log(first, run: resume, level: .success, message: "重试成功", after: 2, roundID: round.id)
+        let checkpoint = log(second, run: resume, level: .info, message: "公开招募本轮已处理，已跳过",
+                             after: 3, roundID: round.id)
+        history.append(retried)
+        history.append(checkpoint)
+        state.completedSteps.insert(first.key)
+        try store.save(state)
+        model.showTaskLog(for: plan.id, task: .recruit)
+        #expect(model.activityNavigationRequest?.entryID == retried.id)
+        #expect(model.activityNavigationRequest?.sessionID == "run-" + resume.uuidString.lowercased())
+
+        try history.clear()
+        history.append(checkpoint)
+        history.append(log(first, run: UUID(), level: .success, message: "其他轮次", after: 4, roundID: UUID()))
+        model.finishActivityNavigation(try #require(model.activityNavigationRequest))
+        model.selection = .plan(plan.id)
+        model.showTaskLog(for: plan.id, task: .recruit)
+        #expect(model.selection == .plan(plan.id))
+        #expect(model.activityNavigationRequest == nil)
+    }
+
+    @Test("a weekly-only fight status opens its own annihilation attempt or reports a missing source")
+    @MainActor
+    func weeklyStatusHasAnExactLogSource() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = makeModel(root: root)
+        model.configuration.plans[0].fight.weeklyAnnihilation.enabled = true
+        let plan = model.configuration.plans[0], client = model.configuration.clients[0]
+        let step = WorkflowStep(planID: plan.id, clientID: client.id, accountID: client.accounts[0].id, task: .fight)
+        let now = Date()
+        let regular = FightResult(status: .completed, stage: "1-7", times: 1, kind: .regular)
+        let weekly = FightResult(status: .unnecessary, reason: .navigationUnavailable, kind: .annihilation)
+        var state = ExecutionState().forGameDays(of: [client], at: now)
+        let round = state.startRound(for: plan.id, at: now)
+        var progress = FightProgress(regularStage: "1-7")
+        progress.regular = regular
+        state.fightProgress = [step.key: progress]
+        try ExecutionStateStore(directories: model.directories).save(state)
+        var shared = WeeklyAnnihilationState()
+        let store = WeeklyAnnihilationStore(directories: model.directories)
+        let week = GameWeek(client: client.kind, at: now).start
+        shared.record(weekly, client: client, accountID: step.accountID, weekStart: week, at: now)
+        try store.save(shared)
+        let history = HistoryStore(directories: model.directories)
+        func entry(_ at: Date, result: FightResult) -> LogEntry {
+            .init(timestamp: at, level: .success, message: "作战结果", runID: UUID(), phase: .runningTask,
+                  planID: plan.id, clientID: client.id, accountID: step.accountID, task: .fight,
+                  fightResult: result, roundID: round.id)
+        }
+        let attempt = entry(now, result: weekly)
+        history.append(attempt)
+        history.append(entry(now.addingTimeInterval(5), result: regular))
+        model.showTaskLog(for: plan.id, task: .fight)
+        #expect(model.activityNavigationRequest?.entryID == attempt.id)
+
+        shared.record(weekly, client: client, accountID: step.accountID, weekStart: week, at: now.addingTimeInterval(10))
+        try store.save(shared)
+        model.finishActivityNavigation(try #require(model.activityNavigationRequest))
+        model.selection = .plan(plan.id)
+        model.showTaskLog(for: plan.id, task: .fight)
+        #expect(model.selection == .plan(plan.id))
+        #expect(model.activityNavigationRequest == nil)
     }
 
     @Test("a local run starts without an old identity, adopts its first event and clears its identity on completion", arguments: [false, true])
@@ -382,6 +680,22 @@ struct ActivityWorkspaceTests {
             timestamp: Date(timeIntervalSince1970: timestamp), level: .info, message: "测试运行记录",
             runID: runID, phase: phase, planID: planID
         )])
+    }
+
+    @MainActor
+    private func renderedText(of content: some View) throws -> String {
+        let pdf = NSMutableData()
+        let consumer = try #require(CGDataConsumer(data: pdf))
+        let renderer = ImageRenderer(content: content)
+        renderer.render { size, draw in
+            var box = CGRect(origin: .zero, size: size)
+            guard let context = CGContext(consumer: consumer, mediaBox: &box, nil) else { return }
+            context.beginPDFPage(nil)
+            draw(context)
+            context.endPDFPage()
+            context.closePDF()
+        }
+        return try #require(PDFDocument(data: pdf as Data)?.string)
     }
 
     @MainActor

@@ -133,7 +133,7 @@ struct ActivityTaskRecordDetail: View {
                 if let event = logEvent, event.canOpenLog(forCurrentResult: current) {
                     let logTitle = event.isCheckpoint ? "查看\(name)的跳过记录" : "查看\(name)这次运行的日志"
                     Button {
-                        model.showActivityLog(sessionID: event.sessionID, entryID: event.entry.id)
+                        model.showActivityLog(sessionID: event.sessionID, entryID: event.entry.id, sourceTask: target)
                     } label: {
                         Image(systemName: "text.magnifyingglass").frame(width: 22, height: 22)
                     }
@@ -219,6 +219,7 @@ struct ActivityCurrentRunView: View {
     @EnvironmentObject private var model: AppModel
     var title = "后台运行"
     var navigation: ActivityNavigationRequest?
+    @Binding var followsLatest: Bool
 
     private var session: ActivitySession? {
         guard model.isWorkflowRunning, let runID = model.activeRunID else { return nil }
@@ -243,11 +244,12 @@ struct ActivityCurrentRunView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(20)
+            .padding(.horizontal, 16).padding(.vertical, 10)
             Divider()
-            ActivityLiveLog(entries: session?.entries ?? [], navigation: session?.id == navigation?.sessionID ? navigation : nil)
+            ActivityLiveLog(entries: session?.entries ?? [], navigation: session?.id == navigation?.sessionID ? navigation : nil,
+                            followsLatest: $followsLatest)
                 .id(model.activeRunID)
-                .padding(20)
+                .padding(.horizontal, 16).padding(.vertical, 10)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
