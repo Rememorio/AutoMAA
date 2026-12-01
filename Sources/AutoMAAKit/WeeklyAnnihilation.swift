@@ -33,9 +33,9 @@ public enum WeeklyAnnihilationStatus: Equatable, Sendable {
         switch self {
         case .disabled: "未启用"
         case .notStarted: "未到开始日"
-        case .pending: "本周待补打"
+        case .pending: "本周未完成"
         case .completed: "本周已满"
-        case .unconfirmed: "剿灭结果待确认"
+        case .unconfirmed: "本周奖励进度未知"
         }
     }
 }
@@ -60,6 +60,13 @@ public struct WeeklyAnnihilationState: Codable, Equatable, Sendable {
 
     public func entry(clientID: UUID, accountID: UUID) -> WeeklyAnnihilationEntry? {
         entries.first { $0.clientID == clientID && $0.accountID == accountID }
+    }
+
+    func uncertainAttempt(client: ClientConfiguration, accountID: UUID, at date: Date) -> WeeklyAnnihilationEntry? {
+        guard let entry = entry(clientID: client.id, accountID: accountID),
+              entry.clientKind == client.kind, entry.weekStart == GameWeek(client: client.kind, at: date).start,
+              entry.result.status == .unconfirmed else { return nil }
+        return entry
     }
 
     public func status(for configuration: WeeklyAnnihilationConfiguration, client: ClientConfiguration,
@@ -166,22 +173,60 @@ public enum WeeklyAnnihilationConfirmationError: LocalizedError {
 }
 
 extension ExecutionState {
+    /// A settled regular fight leaves the combined step open while its weekly phase is uncertain.
+    mutating func recordFightCheckpoint(_ result: FightResult, for key: String, at date: Date) {
+        if result.isResolved, let weekly = fightProgress?[key]?.annihilation, weekly.status == .unconfirmed {
+            record(weekly, for: key, at: date)
+        } else {
+            record(result, for: key, at: date)
+        }
+    }
+
     /// Derive executable work without erasing the independent daily regular-stage checkpoint.
     public mutating func prepareWeeklyAnnihilation(plan: AutomationPlan, clients: [ClientConfiguration],
                                                    weekly: WeeklyAnnihilationState, at date: Date = Date()) {
-        guard plan.fight.enabled, plan.fight.weeklyAnnihilation.enabled else { return }
+        guard plan.fight.enabled else { return }
         for client in clients where client.enabled {
             for account in client.accounts.filter(plan.includes) {
                 let key = WorkflowStep(planID: plan.id, clientID: client.id, accountID: account.id, task: .fight).key
                 let status = weekly.status(for: plan.fight.weeklyAnnihilation, client: client, accountID: account.id, at: date)
-                if status == .unconfirmed, let entry = weekly.entry(clientID: client.id, accountID: account.id) {
+                if status == .disabled, plan.fight.usesCustomSettings, plan.fight.stageStrategy == .fixed,
+                   FightStagePolicy.isAnnihilation(plan.fight.stage),
+                   let attempt = weekly.uncertainAttempt(client: client, accountID: account.id, at: date) {
+                    // A fixed annihilation is a single task, even without the weekly-first option.
+                    var progress = FightProgress(regularStage: plan.fight.stage)
+                    var result = attempt.result
+                    result.kind = .annihilation
+                    progress.regular = result
                     if fightProgress == nil { fightProgress = [:] }
-                    if fightProgress?[key] == nil { fightProgress?[key] = FightProgress(regularStage: "") }
-                    fightProgress?[key]?.annihilation = entry.result
+                    fightProgress?[key] = progress
+                    record(result, for: key, at: date)
+                } else if status == .disabled, var progress = fightProgress?[key], progress.annihilation?.status == .unconfirmed {
+                    progress.annihilation = nil
+                    fightProgress?[key] = progress
+                    if let regular = progress.handledRegularResult ?? progress.regular {
+                        record(regular, for: key, at: date)
+                    } else {
+                        fightResults?.removeValue(forKey: key)
+                        completedSteps.remove(key)
+                    }
+                } else if status == .unconfirmed, let entry = weekly.entry(clientID: client.id, accountID: account.id) {
+                    if fightProgress == nil { fightProgress = [:] }
+                    var progress = fightProgress?[key] ?? FightProgress(regularStage: "")
+                    if progress.regular == nil, let daily = fightResults?[key], daily != entry.result,
+                       daily.kind != .annihilation, !FightStagePolicy.isAnnihilation(daily.stage ?? ""),
+                       progress.annihilation == nil {
+                        progress.regular = daily
+                        progress.regularStage = FightStagePolicy.regularStage(from: daily.stage ?? "", times: 1) ?? ""
+                    }
+                    progress.annihilation = entry.result
+                    fightProgress?[key] = progress
                     // Both targets survive if a separate regular attempt also needs confirmation.
-                    let regular = fightProgress?[key]?.regular
-                    record(regular?.status == .unconfirmed && fightProgress?[key]?.isRegularManuallyHandled != true ? regular! : entry.result,
-                           for: key, at: date)
+                    if let regular = progress.regular, regular.status == .unconfirmed && !progress.isRegularManuallyHandled {
+                        record(regular, for: key, at: date)
+                    } else {
+                        record(entry.result, for: key, at: date)
+                    }
                 } else if status == .pending {
                     let progress = fightProgress?[key]
                     if progress?.annihilation?.isResolved == true, progress?.isRegularHandled != true { continue }

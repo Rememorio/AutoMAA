@@ -388,10 +388,12 @@ public final class WorkflowRunner {
             emit(.failed, report.fatalError ?? "常规关卡记录无法读取", 0, .error)
             return report
         }
+        let persistedState: ExecutionState
         var state: ExecutionState
         var weeklyAnnihilation: WeeklyAnnihilationState
         do {
-            state = try stateStore.loadForExecution().forGameDays(of: configuration.clients, at: runDate)
+            persistedState = try stateStore.loadForExecution()
+            state = persistedState.forGameDays(of: configuration.clients, at: runDate)
             weeklyAnnihilation = try weeklyAnnihilationStore.load()
         }
         catch {
@@ -403,6 +405,11 @@ public final class WorkflowRunner {
                                        history: [], weeklyAnnihilation: weeklyAnnihilation, stageMemory: fightStageMemory, now: runDate)
         let isResume: Bool
         if case .resume = request { isResume = true } else { isResume = false }
+        if retryStep != nil && !isResume {
+            report.fatalError = FightManualHandlingError.staleResult.localizedDescription
+            emit(.failed, report.fatalError!, 0, .error)
+            return report
+        }
         if let reviewedFight, retryStep != reviewedFight.step || !current.fightRecoveryItems.contains(reviewedFight) {
             report.fatalError = FightManualHandlingError.staleResult.localizedDescription
             emit(.failed, report.fatalError!, 0, .error)
@@ -415,9 +422,6 @@ public final class WorkflowRunner {
         }
         let authorized = Set(includingUncertainFights.map(\.step.key))
         let safeToResume = isResume ? Set(current.fightRecoveryItems.filter(\.canRetrySafely).map(\.step.key)) : []
-        func mayRepeatFight(_ key: String) -> Bool {
-            retryStep?.key == key || authorized.contains(key) || safeToResume.contains(key)
-        }
         let round: ExecutionRound
         switch request {
         case let .restart(roundID) where current.resumableRoundID != roundID || current.newRoundTasks == 0:
@@ -428,7 +432,7 @@ public final class WorkflowRunner {
             round = state.startRound(for: planID, at: runDate)
         case let .resume(roundID):
             guard let current = state.currentRound(for: planID), current.id == roundID else {
-                report.fatalError = "本轮续跑已结束，请查看方案的「运行概况」"
+                report.fatalError = "上次运行已结束，请返回方案查看"
                 emit(.failed, report.fatalError!, 0, .error)
                 return report
             }
@@ -439,12 +443,17 @@ public final class WorkflowRunner {
                 && GameDay.contains(round.startedAt, for: client.kind, at: runDate)
         }
         guard !activeClients.isEmpty else {
-            report.fatalError = "本轮续跑已结束，请查看方案的「运行概况」"
+            report.fatalError = "上次运行已结束，请返回方案查看"
             emit(.failed, report.fatalError!, 0, .error)
             return report
         }
         currentRoundID = round.id
         state.prepareWeeklyAnnihilation(plan: plan, clients: activeClients, weekly: weeklyAnnihilation, at: runDate)
+        func mayRunFight(_ key: String) -> Bool {
+            if retryStep?.key == key || authorized.contains(key) || safeToResume.contains(key) { return true }
+            guard let phases = state.fightProgress?[key], phases.annihilation?.status == .unconfirmed else { return false }
+            return phases.canRunRegularWhileAnnihilationHeld(configuration: plan.fight)
+        }
         if let retryStep {
             guard !state.isResolved(retryStep.key) else {
                 report.fatalError = "本项在本轮已处理"
@@ -464,7 +473,7 @@ public final class WorkflowRunner {
             client.accounts.filter(plan.includes).contains { account in
                 plan.enabledTasks.contains { task in
                     let key = checkpointKey(plan: plan, client: client, account: account, task: task)
-                    return !state.isResolved(key) && (mayRepeatFight(key) || !state.needsFightConfirmation(key))
+                    return !state.isResolved(key) && (mayRunFight(key) || !state.needsFightConfirmation(key))
                 }
             }
         }
@@ -476,6 +485,7 @@ public final class WorkflowRunner {
             if !pendingClients.isEmpty {
                 try MAAConfigurationWriter(directories: directories).prepare(configuration, fightStageMemory: fightStageMemory)
             }
+            try historyStore.preserveInterruptedFights(from: persistedState, beforeReplacingWith: state, sensitiveValues: currentSensitiveValues)
             try stateStore.save(state)
         } catch {
             report.unexecutedSteps = totalSteps
@@ -576,7 +586,7 @@ public final class WorkflowRunner {
             if activeAccounts.allSatisfy({ account in
                 plan.enabledTasks.allSatisfy { task in
                     let key = checkpointKey(plan: plan, client: client, account: account, task: task)
-                    return state.isResolved(key) || (state.needsFightConfirmation(key) && !mayRepeatFight(key))
+                    return state.isResolved(key) || (state.needsFightConfirmation(key) && !mayRunFight(key))
                 }
             }) {
                 visitedSteps += clientStepCount
@@ -720,11 +730,11 @@ public final class WorkflowRunner {
                         continue
                     }
 
-                    if state.needsFightConfirmation(key), !mayRepeatFight(key) {
+                    if state.needsFightConfirmation(key), !mayRunFight(key) {
                         visitedSteps += 1
                         var previousFight = state.fightResults?[key]
                         previousFight?.totalDrops = nil
-                        emit(.runningTask, "\(accountText(account))：上次作战结果待核实，本次跳过作战并继续其他任务",
+                        emit(.runningTask, "\(accountText(account))：上次作战的结果未记录完整，本次跳过，继续其他任务",
                              Double(visitedSteps) / Double(totalSteps), .warning, client: client, account: account,
                              task: task, fightResult: previousFight, carriedForwardFight: true)
                         continue
@@ -808,7 +818,7 @@ public final class WorkflowRunner {
                     }
                     visitedSteps += 1
                     if let result = outcome.fightResult {
-                        state.record(result, for: key, at: now())
+                        state.recordFightCheckpoint(result, for: key, at: now())
                         do { try stateStore.save(state) }
                         catch {
                             report.fatalError = "作战记录保存失败，流程已停止：\(error.localizedDescription)"
@@ -828,7 +838,9 @@ public final class WorkflowRunner {
                         }
                     }
                     if outcome.succeeded {
-                        if outcome.fightResult == nil || outcome.fightResult?.status == .completed { report.succeededSteps += 1 }
+                        if outcome.fightResult == nil || (outcome.fightResult?.status == .completed && state.isResolved(key)) {
+                            report.succeededSteps += 1
+                        }
                         if outcome.fightResult == nil { state.completedSteps.insert(key) }
                         state.updatedAt = now()
                         do { try stateStore.save(state) }
@@ -2041,13 +2053,21 @@ public final class WorkflowRunner {
            let observed = FightStagePolicy.regularStage(from: previous?.regular?.stage ?? "", times: 1) {
             previous?.regularStage = observed
         }
-        let needsAnnihilation = FightProgress.needsAnnihilation(previous, weeklyStatus: weeklyStatus)
-        let needsRegularTarget = FightStagePolicy.requiresExplicitRegularStage(in: plan.fight, progress: previous)
-        let resolution = FightStagePolicy.resolve(plan.fight, memory: memory, clientID: client.id, accountID: account.id, progress: previous)
+        let holdsAnnihilation = (weeklyStatus == .unconfirmed || previous?.annihilation?.status == .unconfirmed) && !includingUncertain
+        let needsAnnihilation = !holdsAnnihilation && FightProgress.needsAnnihilation(previous, weeklyStatus: weeklyStatus)
+        // The game's last stage can still be annihilation when another plan left its weekly attempt open.
+        var targetConfiguration = plan.fight
+        if !plan.fight.usesCustomSettings || plan.fight.stageStrategy != .fixed,
+           weekly.uncertainAttempt(client: client, accountID: account.id, at: now()) != nil {
+            targetConfiguration.weeklyAnnihilation.enabled = true
+        }
+        let needsRegularTarget = FightStagePolicy.requiresExplicitRegularStage(in: targetConfiguration, progress: previous)
+        let resolution = FightStagePolicy.resolve(targetConfiguration, memory: memory, clientID: client.id, accountID: account.id, progress: previous)
         var stage: String
         var useCurrentStage = false
         let remembered = memory.stage(clientID: client.id, accountID: account.id)
         let canSelect = previous == nil || previous?.canReselectRegularStage == true
+            || (previous?.regular == nil && previous?.regularStage.isEmpty == true)
         let inspect = canSelect && needsRegularTarget && !(plan.fight.usesCustomSettings && plan.fight.stageStrategy == .fixed)
         switch resolution {
         case let .value(value): stage = value
@@ -2113,6 +2133,9 @@ public final class WorkflowRunner {
         if weeklyStatus == .completed {
             emit(.runningTask, "\(accountText(account))：本周剿灭奖励已满，已跳过剿灭", 0, .info,
                  client: client, account: account, task: .fight)
+        } else if holdsAnnihilation {
+            emit(.runningTask, "\(accountText(account))：本周剿灭上次可能已结算，本次只做常规作战", 0, .info,
+                 client: client, account: account, task: .fight)
         }
         for isAnnihilation in (needsAnnihilation ? [true, false] : [false]) {
             if !isAnnihilation, progress.isRegularManuallyHandled { continue }
@@ -2169,7 +2192,7 @@ public final class WorkflowRunner {
             guard result.isResolved else { return outcome.summarizingFightPhases(phases) }
         }
         if needsAnnihilation, weekly.status(for: plan.fight.weeklyAnnihilation, client: client, accountID: account.id, at: now()) == .pending {
-            emit(.runningTask, "\(accountText(account))：本周剿灭尚未确认打满，后续运行将继续补打；已完成的常规任务保留",
+            emit(.runningTask, "\(accountText(account))：本周剿灭还没完成，下次会继续。已完成的日常任务会跳过",
                  0, .info, client: client, account: account, task: .fight)
         }
         if let handled = progress.handledRegularResult {
@@ -2247,7 +2270,7 @@ public final class WorkflowRunner {
             else { progress.regular = result }
             if state.fightProgress == nil { state.fightProgress = [:] }
             state.fightProgress?[key] = progress
-            state.record(result, for: key, at: now())
+            state.recordFightCheckpoint(result, for: key, at: now())
         }
         // Persist the exact attempt before dispatch, including a selected fallback.
         var dispatched = FightResult(status: .unconfirmed, stage: stage, reason: .missingEvidence, fallbackFrom: fallbackFrom)
@@ -2992,13 +3015,6 @@ public final class WorkflowRunner {
         let normalizedProgress = runProgress.advance(to: proposedProgress)
         let message = SensitiveDataRedactor.redact(message, sensitiveValues: currentSensitiveValues)
         let details = details.map { SensitiveDataRedactor.redact($0, sensitiveValues: currentSensitiveValues) }
-        func redact(_ original: FightResult) -> FightResult {
-            var result = original
-            result.stage = original.stage.map { SensitiveDataRedactor.redact($0, sensitiveValues: currentSensitiveValues) }
-            result.totalDrops = original.totalDrops.map { SensitiveDataRedactor.redact($0, sensitiveValues: currentSensitiveValues) }
-            result.fallbackFrom = original.fallbackFrom.map { SensitiveDataRedactor.redact($0, sensitiveValues: currentSensitiveValues) }
-            return result
-        }
         let log = LogEntry(
             timestamp: now(),
             level: level,
@@ -3015,8 +3031,8 @@ public final class WorkflowRunner {
             task: task,
             runSummary: runSummary,
             updateInformation: updateInformation,
-            fightResult: fightResult.map(redact),
-            executedFightPhases: executedFightPhases?.map(redact),
+            fightResult: fightResult.map { SensitiveDataRedactor.redact($0, sensitiveValues: currentSensitiveValues) },
+            executedFightPhases: executedFightPhases?.map { SensitiveDataRedactor.redact($0, sensitiveValues: currentSensitiveValues) },
             roundID: currentRoundID
         )
         historyStore.append(log)

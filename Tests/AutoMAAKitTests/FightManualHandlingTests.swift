@@ -24,6 +24,8 @@ final class FightManualHandlingTests: XCTestCase {
 
         let first = try review(at: today)
         state.startRound(for: plan.id, at: today)
+        XCTAssertNil(state.fightResults?[step.key])
+        state.record(first.result, for: step.key, at: today)
         try store.save(state)
         let second = try review(at: today)
         XCTAssertEqual(first.result, second.result)

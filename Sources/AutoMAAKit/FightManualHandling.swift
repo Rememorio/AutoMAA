@@ -1,6 +1,6 @@
 import Foundation
 
-private extension FightResult {
+extension FightResult {
     func matchesPhase(of result: FightResult) -> Bool {
         var phase = self
         // A task summary can acquire CLI drops after its phase checkpoint was saved.
@@ -50,12 +50,15 @@ extension ExecutionStateStore {
         try directories.prepare()
         let lock = try ProcessLock(url: directories.lock)
         return try withExtendedLifetime(lock) {
-            var state = try loadForExecution().forGameDays(of: clients, at: date)
+            let persisted = try loadForExecution()
+            var state = persisted.forGameDays(of: clients, at: date)
             if let review {
                 guard review.canHandleRegularWithoutRetry, let client = clients.first(where: { $0.id == step.clientID }),
                       review.matches(state, client: client, at: date) else { throw FightManualHandlingError.staleResult }
             }
             try state.handleRegularWithoutRetry(step, expected: expected, at: date)
+            try HistoryStore(directories: directories).preserveInterruptedFights(from: persisted, beforeReplacingWith: state,
+                sensitiveValues: clients.flatMap { $0.accounts.map(\.accountSelector) })
             try save(state)
             return state
         }

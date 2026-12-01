@@ -22,7 +22,7 @@ public enum FightStopReason: String, Codable, Sendable {
         case .missingRegularTarget: "未找到可用的常规关卡，尚未开始作战"
         case .unexpectedStage: "实际作战与已确认的常规目标不符；请检查游戏与 MAA 资源"
         case .interruptedBattle: "作战中断，未能确认最终结果"
-        case .dropRecognitionFailed: "结算掉落未识别，作战次数待核实"
+        case .dropRecognitionFailed: "未能识别结算掉落，作战次数可能不完整"
         case .missingEvidence: "未取得完整的作战结果"
         case .commandFailed: "MAA 执行失败，具体原因未确认"
         }
@@ -207,6 +207,17 @@ public struct FightProgress: Codable, Equatable, Sendable {
     public static func needsAnnihilation(_ progress: Self?, weeklyStatus: WeeklyAnnihilationStatus) -> Bool {
         let continuingRegular = progress?.annihilation?.isResolved == true && progress?.isRegularHandled != true
         return (weeklyStatus == .pending || weeklyStatus == .unconfirmed) && !continuingRegular
+    }
+
+    public func canRunRegularWhileAnnihilationHeld(configuration: FightConfiguration) -> Bool {
+        guard !isRegularHandled else { return false }
+        guard let regular else { return true }
+        guard regular.status == .unconfirmed else { return true }
+        let target = fallbackStage ?? (regularStage.isEmpty ? regular.stage ?? "" : regularStage)
+        guard regular.reason != .unexpectedStage,
+              FightStagePolicy.regularStage(from: target, times: 1) != nil else { return false }
+        let budget = FightRetryBudget.prior(to: regular, configuration: configuration)
+        return !budget.requiresDecision || (budget.safeRemaining ?? 0) > 0
     }
 
     public var canReselectRegularStage: Bool {
@@ -592,8 +603,8 @@ public struct PlanContinuation: Equatable, Sendable {
                     }
                     let weeklyStatus = weeklyAnnihilation.status(for: plan.fight.weeklyAnnihilation,
                                                                 client: client, accountID: account.id, at: now)
-                    if task != .fight || (!needsReview && (progress?.isRegularManuallyHandled != true
-                        || progress?.regularSkipIsRoundScoped == true || weeklyStatus == .pending)) {
+                    if task != .fight || progress?.isRegularManuallyHandled != true
+                        || progress?.regularSkipIsRoundScoped == true || weeklyStatus == .pending {
                         newRoundTasks += 1
                     }
                     let entry = weeklyAnnihilation.entry(clientID: client.id, accountID: account.id)
@@ -648,7 +659,10 @@ public struct PlanContinuation: Equatable, Sendable {
                                 canConfirmWeeklyCompletion: canConfirm, retryStage: retryStage,
                                 canHandleRegularWithoutRetry: state.canHandleRegularWithoutRetry(key, expected: result),
                                 retryBudget: budget, hasUncertainAnnihilation: uncertainAnnihilation,
-                                hasUncertainTarget: unknownTarget, belongsToCurrentDay: includesDay
+                                hasUncertainTarget: unknownTarget,
+                                canRunRegularWhileAnnihilationHeld: uncertainAnnihilation
+                                    && (progress?.canRunRegularWhileAnnihilationHeld(configuration: plan.fight) ?? true),
+                                belongsToCurrentDay: includesDay
                             ))
                         }
                     }
@@ -682,8 +696,8 @@ public struct PendingWorkflowItem: Equatable, Identifiable, Sendable {
     public var detail: String? {
         if targets == [.weeklyAnnihilation] {
             return reason == .insufficientSanity
-                ? "上次理智不足；恢复理智后可补打，已处理的日常保留。"
-                : [reason?.title, "本周奖励尚未确认打满；后续运行继续补打，已处理的日常保留。"].compactMap { $0 }.joined(separator: "；")
+                ? "上次理智不足，理智恢复后可继续打剿灭。"
+                : [reason?.recordedTitle, "下次继续打本周剿灭，已完成的日常会跳过。"].compactMap { $0 }.joined(separator: "。")
         }
         if let reason { return reason.title }
         return lastFailure ?? "尚未处理；下次运行将继续此项。"
@@ -703,6 +717,7 @@ public struct FightRecoveryItem: Equatable, Identifiable, Sendable {
     public var retryBudget: FightRetryBudget?
     public var hasUncertainAnnihilation = false
     public var hasUncertainTarget = false
+    public var canRunRegularWhileAnnihilationHeld = false
     public var belongsToCurrentDay = true
 
     public var requiresRetryDecision: Bool {
@@ -710,7 +725,8 @@ public struct FightRecoveryItem: Equatable, Identifiable, Sendable {
     }
 
     public var canRetrySafely: Bool {
-        guard !hasUncertainAnnihilation, !hasUncertainTarget else { return false }
+        if hasUncertainAnnihilation { return canRunRegularWhileAnnihilationHeld }
+        guard !hasUncertainTarget else { return false }
         guard let retryBudget, retryBudget.requiresDecision else { return true }
         return (retryBudget.safeRemaining ?? 0) > 0
     }
@@ -723,9 +739,21 @@ public struct FightRecoveryItem: Equatable, Identifiable, Sendable {
             && GameDay.start(for: client.kind, at: date) == gameDayStart
     }
 
+    public var isWeeklyResult: Bool {
+        result.reason == .navigationUnavailable || result.kind == .annihilation
+            || FightStagePolicy.isAnnihilation(result.stage ?? "")
+    }
+
     public var title: String {
-        if result.reason == .navigationUnavailable { return "剿灭周进度待核实" }
-        return result.status == .failed ? "理智作战未完成" : "理智作战结果待确认"
+        switch result.reason {
+        case .missingRegularTarget: "还没有常规关卡"
+        case .navigationUnavailable: "上次没能进入剿灭"
+        case .interruptedBattle: "上次中途停止"
+        case .stageUnavailable: "上次没能进入目标关卡"
+        case .unexpectedStage: "上次进入的关卡与目标不符"
+        case .missingEvidence, .dropRecognitionFailed: "上次的结算记录不完整"
+        default: isWeeklyResult ? "上次剿灭没有完成" : "上次作战没有完成"
+        }
     }
 }
 

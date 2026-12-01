@@ -604,20 +604,29 @@ final class FightWorkflowTests: XCTestCase {
         XCTAssertTrue(repeated.isEmpty)
     }
 
-    func testNewRoundPreservesUnknownBattleAndRunsOtherTasks() async throws {
+    func testNewRoundRunsConfiguredFightAndKeepsInterruptedRoundInHistory() async throws {
         let fixture = try FightFixture(award: true)
         defer { fixture.cleanup() }
+        fixture.plan.fight.times = 4
+        fixture.plan.fight.series = 2
+        fixture.plan.fight.medicine = 1
         _ = await fixture.run([.init(result: command(timeout: true))])
         let previous = try XCTUnwrap(fixture.state.currentRound(for: fixture.plan.id))
-        let unknown = try XCTUnwrap(fixture.state.fightResults?[fixture.step.key])
-        let (report, calls) = await fixture.run([.init(result: command())], request: .newRound)
-        XCTAssertEqual(report.succeededSteps, 1)
-        XCTAssertEqual(report.unconfirmedSteps, 1)
-        XCTAssertEqual(calls.count, 1)
-        XCTAssertTrue(calls[0].name.hasSuffix("-award"))
-        XCTAssertEqual(fixture.state.fightResults?[fixture.step.key], unknown)
+        let (report, calls) = await fixture.run([.init(result: command("Fight 1-7 2 times")), .init(result: command())], request: .newRound)
+        XCTAssertEqual(report.succeededSteps, 2)
+        XCTAssertEqual(report.unconfirmedSteps, 0)
+        XCTAssertEqual(calls.count, 2)
+        let settings = try parameters(XCTUnwrap(calls.first))
+        XCTAssertEqual(settings["stage"] as? String, "1-7")
+        XCTAssertEqual(settings["times"] as? Int, 4)
+        XCTAssertEqual(settings["series"] as? Int, 2)
+        XCTAssertEqual(settings["medicine"] as? Int, 1)
+        XCTAssertTrue(calls.last?.name.hasSuffix("-award") == true)
         XCTAssertNotEqual(fixture.state.currentRound(for: fixture.plan.id)?.id, previous.id)
-        XCTAssertTrue(fixture.state.needsFightConfirmation(fixture.step.key))
+        XCTAssertEqual(fixture.state.fightResults?[fixture.step.key]?.status, .completed)
+        XCTAssertTrue(HistoryStore(directories: fixture.directories).load().contains {
+            $0.roundID == previous.id && $0.fightResult?.status == .unconfirmed
+        })
     }
 
     func testRestartRequiresTheSameUnfinishedRoundBeforeOpeningAClient() async throws {
@@ -633,12 +642,13 @@ final class FightWorkflowTests: XCTestCase {
         XCTAssertTrue(skipped.isEmpty)
         XCTAssertEqual(fixture.state.currentRound(for: fixture.plan.id), round)
 
-        let (restarted, calls) = await fixture.run([.init(result: command())], request: .restart(roundID: round.id))
+        let (restarted, calls) = await fixture.run([.init(result: command("Fight 1-7 1 times")), .init(result: command())],
+                                                   request: .restart(roundID: round.id))
         XCTAssertNil(restarted.fatalError)
-        XCTAssertEqual(calls.count, 1)
-        XCTAssertTrue(try XCTUnwrap(calls.first).name.hasSuffix("-award"))
+        XCTAssertEqual(calls.count, 2)
+        XCTAssertTrue(calls.last?.name.hasSuffix("-award") == true)
         XCTAssertNotEqual(fixture.state.currentRound(for: fixture.plan.id)?.id, round.id)
-        XCTAssertTrue(fixture.state.needsFightConfirmation(fixture.step.key))
+        XCTAssertFalse(fixture.state.needsFightConfirmation(fixture.step.key))
     }
 
     func testNewRoundKeepsWeeklyCompletionAndRepeatsRegularFight() async throws {
@@ -1060,14 +1070,14 @@ final class FightWorkflowTests: XCTestCase {
         ])
         XCTAssertTrue(report.isSuccess)
         let completion = try XCTUnwrap(fixture.runtime.events.last)
-        XCTAssertTrue(completion.message.contains("本周剿灭待补打"))
+        XCTAssertTrue(completion.message.contains("本周剿灭还没完成"))
         XCTAssertEqual(completion.log.runSummary?.pendingWeeklyAnnihilation, 1)
         XCTAssertFalse(completion.log.runSummary?.isPartial ?? true)
         XCTAssertFalse(completion.message.contains("已全部完成"))
         let (_, calls) = await fixture.run([.init(result: command(), callbacks: noSanity)])
         XCTAssertEqual(calls.count, 1)
         XCTAssertEqual(try parameters(XCTUnwrap(calls.first))["stage"] as? String, "Annihilation")
-        XCTAssertTrue(fixture.runtime.events.last?.message.contains("本周剿灭待补打") == true)
+        XCTAssertTrue(fixture.runtime.events.last?.message.contains("本周剿灭还没完成") == true)
     }
 
     func testClosedEntranceContinuesRegularAndOtherTasksWithoutCompletingTheWeek() async throws {
@@ -1154,20 +1164,31 @@ final class FightWorkflowTests: XCTestCase {
         }
     }
 
-    func testUnconfirmedWeeklyAttemptBlocksAnotherPlanAndSurvivesNewRound() async throws {
+    func testUnconfirmedWeeklyAttemptAllowsRegularFightsWithoutRepeatingEitherPhaseOnResume() async throws {
         let fixture = try FightFixture(priority: true)
         defer { fixture.cleanup() }
         _ = await fixture.run([.init(result: command(timeout: true))])
-        fixture.plan.id = UUID()
-        let before = fixture.runtime.launches
-        let (_, blocked) = await fixture.run([])
-        XCTAssertTrue(blocked.isEmpty)
-        XCTAssertEqual(fixture.runtime.launches, before)
-        XCTAssertTrue(fixture.state.needsFightConfirmation(fixture.step.key))
-        let (retried, calls) = await fixture.run([.init(result: command(), callbacks: noSanity),
-                                                .init(result: command("Fight 1-7 1 times"))], retry: true)
+        let weeklyStore = WeeklyAnnihilationStore(directories: fixture.directories)
+        let original = try weeklyStore.load()
+        for newPlan in [false, true] {
+            if newPlan { fixture.plan.id = UUID() }
+            let (regular, calls) = await fixture.run([.init(result: command("Fight 1-7 1 times"))])
+            XCTAssertEqual(calls.count, 1)
+            XCTAssertEqual(try parameters(XCTUnwrap(calls.first))["stage"] as? String, "1-7")
+            XCTAssertEqual(regular.unconfirmedSteps, 1)
+            XCTAssertEqual(fixture.state.fightProgress?[fixture.step.key]?.regular?.status, .completed)
+            XCTAssertTrue(fixture.state.needsFightConfirmation(fixture.step.key))
+            XCTAssertEqual(try weeklyStore.load(), original)
+            let before = fixture.runtime.launches
+            let (_, held) = await fixture.run([])
+            XCTAssertTrue(held.isEmpty)
+            XCTAssertEqual(fixture.runtime.launches, before)
+        }
+
+        let (retried, repeated) = await fixture.run([.init(result: command(), callbacks: noSanity)], retry: true)
         XCTAssertTrue(retried.isSuccess)
-        XCTAssertEqual(calls.count, 2)
+        XCTAssertEqual(repeated.count, 1)
+        XCTAssertEqual(try parameters(XCTUnwrap(repeated.first))["stage"] as? String, "Annihilation")
     }
 
     func testConfirmingWeeklyLimitFromAnotherPlanIsSharedWithOriginalPlan() async throws {
@@ -1185,6 +1206,57 @@ final class FightWorkflowTests: XCTestCase {
         XCTAssertTrue(original.isSuccess)
         XCTAssertEqual(remaining.count, 1)
         XCTAssertEqual(try parameters(XCTUnwrap(remaining.first))["stage"] as? String, "1-7")
+    }
+
+    func testUncertainWeeklyAttemptAlsoProtectsFixedAndCurrentGameTargets() async throws {
+        let fixture = try FightFixture(priority: true)
+        defer { fixture.cleanup() }
+        _ = await fixture.run([.init(result: command(timeout: true))])
+        let store = WeeklyAnnihilationStore(directories: fixture.directories)
+        let weekly = try store.load()
+        fixture.plan.id = UUID()
+        fixture.plan.fight.weeklyAnnihilation.enabled = false
+        fixture.plan.fight.stage = "Annihilation"
+        let (held, calls) = await fixture.run([], request: .newRound)
+        XCTAssertTrue(calls.isEmpty)
+        XCTAssertEqual(held.unconfirmedSteps, 1)
+        XCTAssertEqual(try store.load(), weekly)
+
+        fixture.plan.fight.stageStrategy = .gameCurrentOrLast
+        fixture.plan.fight.stage = ""
+        fixture.inspection = .annihilation
+        let (_, unknown) = await fixture.run([], request: .newRound)
+        XCTAssertTrue(unknown.isEmpty)
+        fixture.inspection = .regular("1-7")
+        let (regular, verified) = await fixture.run([.init(result: command("Fight 1-7 1 times"))], request: .newRound)
+        XCTAssertTrue(regular.isSuccess)
+        XCTAssertEqual(verified.count, 1)
+        XCTAssertEqual(try store.load(), weekly)
+    }
+
+    func testUnconfirmedWeeklyAndRegularAttemptsKeepIndependentBudgets() async throws {
+        let fixture = try FightFixture(priority: true)
+        defer { fixture.cleanup() }
+        fixture.plan.fight.times = 5
+        var state = fixture.emptyState
+        var interrupted = FightResult(status: .unconfirmed, stage: "1-7", times: 3, reason: .interruptedBattle, kind: .regular)
+        interrupted.interruptedBatchSize = 1
+        state.record(interrupted, for: fixture.step.key, at: fixture.now)
+        try ExecutionStateStore(directories: fixture.directories).save(state)
+        var weekly = WeeklyAnnihilationState()
+        weekly.record(.init(status: .unconfirmed, stage: "Annihilation", reason: .missingEvidence, kind: .annihilation),
+                      client: fixture.client, accountID: fixture.account.id,
+                      weekStart: GameWeek(client: fixture.client.kind, at: fixture.now).start, at: fixture.now)
+        let store = WeeklyAnnihilationStore(directories: fixture.directories)
+        try store.save(weekly)
+        let (_, calls) = await fixture.run([.init(result: command("Fight 1-7 1 times"))])
+        XCTAssertEqual(calls.count, 1)
+        let settings = try parameters(XCTUnwrap(calls.first))
+        XCTAssertEqual(settings["stage"] as? String, "1-7")
+        XCTAssertEqual(settings["times"] as? Int, 1)
+        let (_, held) = await fixture.run([])
+        XCTAssertTrue(held.isEmpty)
+        XCTAssertEqual(try store.load(), weekly)
     }
 
     func testBeforeStartDayRunsRegularAndNextWeekDoesNotReuseCompletion() async throws {
@@ -1447,6 +1519,7 @@ final class FightWorkflowTests: XCTestCase {
         let reviewed = try XCTUnwrap(PlanContinuation(configuration: fixture.configuration, planID: fixture.plan.id,
             state: state, history: [], now: fixture.now).fightRecoveryItems.first)
         let replacement = state.startRound(for: fixture.plan.id, at: fixture.now)
+        state.record(reviewed.result, for: fixture.step.key, at: fixture.now)
         try store.save(state)
 
         let (report, calls) = await fixture.run([], reviewedFight: reviewed, request: .newRound)
@@ -1455,6 +1528,26 @@ final class FightWorkflowTests: XCTestCase {
         XCTAssertEqual(fixture.runtime.launches, 0)
         XCTAssertEqual(fixture.state.currentRound(for: fixture.plan.id), replacement)
         XCTAssertTrue(fixture.state.needsFightConfirmation(fixture.step.key))
+    }
+
+    func testCurrentRetryAuthorizationCannotBeUsedToStartAnotherRound() async throws {
+        let fixture = try FightFixture()
+        defer { fixture.cleanup() }
+        _ = await fixture.run([.init(result: command(timeout: true))])
+        let round = try XCTUnwrap(fixture.state.currentRound(for: fixture.plan.id))
+        let review = try XCTUnwrap(PlanContinuation(configuration: fixture.configuration, planID: fixture.plan.id,
+            state: fixture.state, history: [], now: fixture.now).fightRecoveryItems.first)
+        for request in [WorkflowRunRequest.newRound, .restart(roundID: round.id)] {
+            let attempt = await fixture.run([], retry: true, request: request)
+            let reviewed = await fixture.run([], reviewedFight: review, request: request)
+            let approved = await fixture.run([], request: request, includingUncertain: [review])
+            for (report, calls) in [attempt, reviewed, approved] {
+                XCTAssertNotNil(report.fatalError)
+                XCTAssertTrue(calls.isEmpty)
+            }
+        }
+        XCTAssertEqual(fixture.state.currentRound(for: fixture.plan.id), round)
+        XCTAssertEqual(fixture.runtime.launches, 1)
     }
 
     func testMissingTargetClearsWhenChangedPolicyCanDispatchWithoutAnExplicitStage() async throws {
@@ -1581,7 +1674,8 @@ final class FightWorkflowTests: XCTestCase {
         let fixture = try FightFixture(priority: true, award: true)
         defer { fixture.cleanup() }
         let (report, _) = await fixture.run([
-            .init(result: command("Fight Annihilation 1 times, drops:\ntotal drops: 合成玉 × 370")),
+            .init(result: command("Fight Annihilation 1 times, drops:\ntotal drops: 合成玉 × 370"),
+                  callbacks: try settlementCallbacks(stage: "Annihilation", kind: .annihilation, weeklyProgress: [1800, 1800])),
             .init(result: command(timeout: true))
         ])
         XCTAssertEqual(report.unconfirmedSteps, 1)
@@ -1593,17 +1687,15 @@ final class FightWorkflowTests: XCTestCase {
         XCTAssertTrue(event.log.details?.contains("剿灭：合成玉 × 370") == true)
         XCTAssertEqual(event.log.fightResult?.status, .unconfirmed)
 
-        let prior = fixture.state.fightResults?[fixture.step.key]
         XCTAssertEqual(event.log.executedFightPhases?.map(\.status), [.completed, .unconfirmed])
-        let (_, calls) = await fixture.run([], request: .newRound)
-        XCTAssertEqual(calls.count, 1)
-        XCTAssertTrue(calls.first?.name.hasSuffix("-award") == true)
-        let retained = try XCTUnwrap(fixture.runtime.events.last { $0.log.task == .fight && $0.log.fightResult != nil })
-        XCTAssertTrue(retained.message.contains("本次跳过"))
-        XCTAssertEqual(retained.log.carriedForwardFight, true)
-        XCTAssertTrue(retained.log.executedFightPhases?.isEmpty ?? true)
-        XCTAssertNil(retained.log.fightResult?.totalDrops)
-        XCTAssertEqual(fixture.state.fightResults?[fixture.step.key], prior)
+        let (_, calls) = await fixture.run([.init(result: command("Fight 1-7 1 times")), .init(result: command())], request: .newRound)
+        XCTAssertEqual(calls.count, 2)
+        XCTAssertEqual(try parameters(XCTUnwrap(calls.first))["stage"] as? String, "1-7")
+        let fresh = try XCTUnwrap(fixture.runtime.events.last { $0.log.task == .fight && $0.log.fightResult != nil })
+        XCTAssertNotEqual(fresh.log.carriedForwardFight, true)
+        XCTAssertEqual(fresh.log.executedFightPhases?.map(\.stage), ["1-7"])
+        XCTAssertFalse(fresh.log.details?.contains("合成玉") == true)
+        XCTAssertEqual(fixture.state.fightResults?[fixture.step.key]?.status, .completed)
     }
 
     func testPriorityFreezesRegularStageAndKeepsResourceLimitsInRegularPhase() async throws {

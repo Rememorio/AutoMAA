@@ -187,9 +187,68 @@ public struct HistoryStore: Sendable {
         try? withHistoryLock {
             var logs = load()
             logs.append(entry)
-            if logs.count > 1_000 { logs.removeFirst(logs.count - 1_000) }
-            try Self.encoder.encode(logs).write(to: directories.history, options: .atomic)
+            try write(logs)
         }
+    }
+
+    /// A process can exit after reserving a fight but before its final history event is written.
+    /// Preserve that checkpoint under its original round before replacing the execution state.
+    func preserveInterruptedFights(from old: ExecutionState, beforeReplacingWith next: ExecutionState, sensitiveValues: [String]) throws {
+        func uncertain(_ state: ExecutionState, _ key: String) -> [FightResult] {
+            let progress = state.fightProgress?[key]
+            let result = state.needsFightConfirmation(key) ? state.fightResults?[key] : nil
+            let phases = [progress?.regular, progress?.annihilation].compactMap { $0 }.filter { $0.status == .unconfirmed }
+            return phases.isEmpty ? [result].compactMap { $0 } : phases
+        }
+
+        let keys = Set(old.fightResults?.keys.map { $0 } ?? []).union(old.fightProgress?.keys.map { $0 } ?? [])
+        var missing: [(WorkflowStep, FightResult)] = []
+        for key in keys.sorted() {
+            let parts = key.split(separator: "/")
+            guard parts.count == 4, parts[3] == TaskKind.fight.rawValue,
+                  let plan = UUID(uuidString: String(parts[0])), let client = UUID(uuidString: String(parts[1])),
+                  let account = UUID(uuidString: String(parts[2])) else { continue }
+            let step = WorkflowStep(planID: plan, clientID: client, accountID: account, task: .fight)
+            let kept = uncertain(next, key)
+            for result in uncertain(old, key) where !kept.contains(result) { missing.append((step, result)) }
+        }
+        guard !missing.isEmpty else { return }
+        try withHistoryLock {
+            var logs: [LogEntry] = []
+            if FileManager.default.fileExists(atPath: directories.history.path) {
+                logs = try Self.decoder.decode([LogEntry].self, from: Data(contentsOf: directories.history))
+            }
+            var changed = false
+            for (step, original) in missing {
+                let result = SensitiveDataRedactor.redact(original, sensitiveValues: sensitiveValues)
+                let round = old.currentRound(for: step.planID)
+                let history = logs.filter { $0.planID == step.planID && $0.roundID == round?.id && !$0.isManualFightDecision }
+                let attempts = history.filter { $0.clientID == step.clientID && $0.accountID == step.accountID && $0.task == .fight }
+                guard !attempts.contains(where: { entry in
+                    entry.fightResult?.matchesPhase(of: result) == true
+                        || entry.executedFightPhases?.contains(where: { $0.matchesPhase(of: result) }) == true
+                }) else { continue }
+                let source = attempts.last ?? history.last(where: { round != nil && $0.runSummary == nil })
+                let timestamp = source?.timestamp ?? round?.startedAt ?? old.updatedAt
+                let recovered = LogEntry(timestamp: timestamp, level: .warning, message: "上次作战未记录完整结果",
+                    runID: source?.runID, phase: .runningTask, planID: step.planID, clientID: step.clientID,
+                    accountID: step.accountID, task: .fight, fightResult: result, roundID: round?.id)
+                // History timestamps have second precision. Keep terminal events last even on a tie.
+                let index = logs.firstIndex { entry in
+                    entry.timestamp > timestamp || (entry.timestamp == timestamp && entry.runID == recovered.runID
+                        && [.completed, .cancelled, .failed].contains(entry.phase))
+                } ?? logs.endIndex
+                logs.insert(recovered, at: index)
+                changed = true
+            }
+            if changed {
+                try write(logs)
+            }
+        }
+    }
+
+    private func write(_ logs: [LogEntry]) throws {
+        try Self.encoder.encode(logs.suffix(1_000)).write(to: directories.history, options: .atomic)
     }
 
     public func clear() throws {

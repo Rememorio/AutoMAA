@@ -666,13 +666,13 @@ public struct WorkflowRunSummary: Codable, Sendable, Equatable {
         if manuallyHandledSteps > 0 { parts.append("\(manuallyHandledSteps) 个已人工跳过") }
         if unconfirmedSteps > 0 { parts.append("\(unconfirmedSteps) 个结果未确认") }
         if unexecutedSteps > 0 { parts.append("\(unexecutedSteps) 个未执行") }
-        if pendingWeeklyAnnihilation > 0 { parts.append("\(pendingWeeklyAnnihilation) 个账号本周剿灭待补打") }
+        if pendingWeeklyAnnihilation > 0 { parts.append("\(pendingWeeklyAnnihilation) 个账号本周剿灭还没完成") }
         return parts.joined(separator: "，")
     }
 
     public func successMessage(planName: String) -> String {
         if pendingWeeklyAnnihilation > 0 {
-            return "「\(planName)」本轮已结束，\(pendingWeeklyAnnihilation) 个账号本周剿灭待补打"
+            return "「\(planName)」本轮已结束，\(pendingWeeklyAnnihilation) 个账号本周剿灭还没完成"
         }
         return "「\(planName)」本轮任务已处理"
     }
