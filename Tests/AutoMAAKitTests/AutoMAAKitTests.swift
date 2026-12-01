@@ -1004,6 +1004,26 @@ final class AutoMAAKitTests: XCTestCase {
         XCTAssertNil(params["skip_robot"])
     }
 
+    func testRecruitSelectsSixStarTagsWheneverItCanConfirmSixStars() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var config = populatedConfiguration()
+        let writer = MAAConfigurationWriter(directories: AppDirectories(root: root))
+        for (custom, sixStars) in [(true, true), (true, false), (false, true)] {
+            config.plans[0].recruit.usesCustomSettings = custom
+            config.plans[0].recruit.autoConfirm6 = sixStars
+            try writer.prepare(config)
+            let params = try generatedParams(
+                .recruit, plan: config.plans[0], client: config.clients[0],
+                account: config.clients[0].accounts[0], writer: writer, root: root
+            )
+            let select = try XCTUnwrap(params["select"] as? [Int])
+            let confirm = try XCTUnwrap(params["confirm"] as? [Int])
+            XCTAssertEqual(select.contains(6), custom && sixStars)
+            XCTAssertEqual(confirm.contains(6), custom && sixStars)
+        }
+    }
+
     func testRecruitOmitsIneffectiveExpediteLimitInBothParameterModes() throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }

@@ -139,7 +139,7 @@ public struct MAAConfigurationWriter: Sendable {
                 ].compactMap { $0 }
                 parameters = [
                     "refresh": plan.recruit.refresh,
-                    "select": [5, 4],
+                    "select": plan.recruit.autoConfirm6 ? [4, 5, 6] : [4, 5],
                     "confirm": confirm,
                     "first_tags": plan.recruit.firstTags,
                     "extra_tags_mode": plan.recruit.extraTagsMode.rawValue,
