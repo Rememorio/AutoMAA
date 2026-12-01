@@ -30,11 +30,28 @@ struct ActivityTaskRecordTests {
         #expect(firstEvent.entry.id == done.id)
         #expect(firstEvent.sessionID == sessions.first { $0.runID == firstRun }?.id)
         #expect(firstEvent.archivedStatus == "已完成")
+        #expect(firstEvent.canOpenLog(forCurrentResult: true))
         #expect(evidence.events[focus]?.entry.id == progress.id)
         #expect(evidence.events[focus]?.archivedStatus == "未记录结果")
         let unknown = PlanTaskRecordTarget(planID: plan, roundID: nil, task: .recruit, focusedStep: nil)
         let empty = ActivityTaskRecordEvidence(target: unknown, sessions: sessions)
         #expect(empty.events.isEmpty)
+    }
+
+    @Test("a retained resume checkpoint can open its own archived skip but cannot stand in for a missing execution")
+    func retainedCheckpointHasNoExecutionLink() throws {
+        let step = WorkflowStep(planID: UUID(), clientID: UUID(), accountID: UUID(), task: .recruit)
+        let round = UUID()
+        let target = PlanTaskRecordTarget(planID: step.planID, roundID: round, task: step.task, focusedStep: step)
+        let skip = LogEntry(level: .info, message: "账号「测试」：\(step.task.title)本轮已处理，已跳过",
+                            runID: UUID(), phase: .runningTask, planID: step.planID, clientID: step.clientID,
+                            accountID: step.accountID, task: step.task, roundID: round)
+        let evidence = ActivityTaskRecordEvidence(target: target, sessions: ActivityHistory.sessions(from: [skip]))
+        let event = try #require(evidence.events[step])
+        #expect(!event.canOpenLog(forCurrentResult: true))
+        #expect(event.canOpenLog(forCurrentResult: false))
+        #expect(event.archivedStatus == "本次已跳过")
+        #expect(event.entry.id == skip.id)
     }
 
     @Test("a task summary is temporary and never counted as a history session")

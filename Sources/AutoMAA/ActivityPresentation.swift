@@ -13,6 +13,10 @@ struct ActivityTaskRecordEvidence {
         let entry: LogEntry
         let isCheckpoint: Bool
 
+        func canOpenLog(forCurrentResult current: Bool) -> Bool {
+            !current || !isCheckpoint
+        }
+
         var archivedStatus: String {
             if entry.isCarriedForwardFight { return "上次结果未确认" }
             if isCheckpoint { return "本次已跳过" }

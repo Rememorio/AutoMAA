@@ -124,16 +124,22 @@ struct ActivityTaskRecordDetail: View {
                 if let status {
                     Text(status).font(.caption).foregroundStyle(current ? account?.statusColor(recovery: row.recovery) ?? .secondary : .secondary)
                 }
-                if let event = row.event {
+                if let event = row.event, event.canOpenLog(forCurrentResult: current) {
+                    let logTitle = event.isCheckpoint ? "查看\(name)的跳过记录" : "查看\(name)这次运行的日志"
                     Button {
                         model.showActivityLog(sessionID: event.sessionID, entryID: event.entry.id)
                     } label: {
                         Image(systemName: "text.magnifyingglass").frame(width: 22, height: 22)
                     }
-                    .buttonStyle(.borderless).accessibilityLabel("查看\(name)这次运行的日志").help("定位到这次运行的完整日志")
+                    .buttonStyle(.borderless).accessibilityLabel(logTitle).help(logTitle)
                 }
             }
             if account?.status != .running {
+                if current, row.event?.isCheckpoint == true {
+                    Text("仅保留了续跑时的跳过记录。").font(.caption).foregroundStyle(.secondary)
+                } else if current, row.event == nil, account?.status == .success {
+                    Text("没有对应的执行日志。").font(.caption).foregroundStyle(.secondary)
+                }
                 if let item = row.recovery {
                     if current && item.belongsToCurrentDay {
                         FightRecoveryRow(item: item, context: name, showsResumeGuidance: false)
