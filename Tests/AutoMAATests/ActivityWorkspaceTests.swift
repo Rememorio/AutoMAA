@@ -138,7 +138,14 @@ struct ActivityWorkspaceTests {
         }
         let scroll = try #require(scrollView(in: host.view))
         let document = try #require(scroll.documentView)
-        func distanceToEnd() -> CGFloat { document.bounds.maxY - scroll.documentVisibleRect.maxY }
+        func distanceToEnd() -> CGFloat {
+            let visible = scroll.documentVisibleRect
+            return document.isFlipped ? document.bounds.maxY - visible.maxY : visible.minY - document.bounds.minY
+        }
+        func distanceFromStart() -> CGFloat {
+            let visible = scroll.documentVisibleRect
+            return document.isFlipped ? visible.minY - document.bounds.minY : document.bounds.maxY - visible.maxY
+        }
         func waitForSettledViewport(_ expectation: String, sourceLocation: SourceLocation = #_sourceLocation,
                                     _ condition: () -> Bool) async throws {
             var previousVisible = CGRect.null, previousHeight: CGFloat = 0
@@ -154,7 +161,7 @@ struct ActivityWorkspaceTests {
             }
         }
         try await waitFor("the requested task is in the middle of the log") {
-            scroll.documentVisibleRect.minY > 0 && distanceToEnd() > scroll.documentVisibleRect.height
+            distanceFromStart() > 0 && distanceToEnd() > scroll.documentVisibleRect.height
         }
         model.activityFollowsLatest = true
         try await waitForSettledViewport("enabling follow settles on the last row") { distanceToEnd() <= 16 }
@@ -170,13 +177,14 @@ struct ActivityWorkspaceTests {
         defer { observation.cancel() }
         // AppKit sends didLiveScroll after a user scroll has changed the clip view's bounds.
         let clip = scroll.contentView
-        let earlierPage = clip.constrainBoundsRect(clip.bounds.offsetBy(dx: 0, dy: -clip.bounds.height))
-        clip.scroll(to: earlierPage.origin)
+        var firstPage = clip.bounds
+        firstPage.origin.y = clip.isFlipped ? clip.documentRect.minY : clip.documentRect.maxY - firstPage.height
+        clip.scroll(to: clip.constrainBoundsRect(firstPage).origin)
         scroll.reflectScrolledClipView(clip)
-        try #require(distanceToEnd() >= clip.bounds.height / 2, "the viewport moved away from the end before notification")
+        try #require(abs(distanceFromStart()) <= 1 && distanceToEnd() > 0, "the first page is visible before notification")
         NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
-        try await waitForSettledViewport("the reported user scroll pauses follow and settles above the last page") {
-            userScrolls > 0 && !model.activityFollowsLatest && distanceToEnd() >= clip.bounds.height / 2
+        try await waitForSettledViewport("the reported user scroll pauses follow and stays on the first page") {
+            userScrolls > 0 && !model.activityFollowsLatest && abs(distanceFromStart()) <= 1 && distanceToEnd() > 0
         }
 
         let readingPosition = scroll.documentVisibleRect.minY

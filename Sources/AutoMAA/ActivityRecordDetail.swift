@@ -466,11 +466,15 @@ private struct LogScrollObserver: NSViewRepresentable {
                 guard let self else { return }
                 followScheduled = false
                 guard followsLatest?.wrappedValue == true, let scrollView, let document else { return }
-                let visible = scrollView.documentVisibleRect
-                guard visible.height > 0, document.bounds.height > visible.height else { return }
-                let y = document.isFlipped ? document.bounds.maxY - 1 : document.bounds.minY
-                let end = CGRect(x: visible.midX, y: y, width: 1, height: 1)
-                if !visible.contains(end) { document.scrollToVisible(end) }
+                let clip = scrollView.contentView
+                let content = clip.convert(document.bounds, from: document)
+                var lastPage = clip.bounds
+                guard lastPage.height > 0, content.height > lastPage.height else { return }
+                lastPage.origin.y = clip.isFlipped ? content.maxY - lastPage.height : content.minY
+                let origin = clip.constrainBoundsRect(lastPage).origin
+                guard abs(origin.y - clip.bounds.minY) > 0.5 else { return }
+                clip.scroll(to: origin)
+                scrollView.reflectScrolledClipView(clip)
             }
         }
 
