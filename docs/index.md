@@ -21,11 +21,11 @@ description: macOS 上的 MAA 工作流编排器。配置客户端、账号与�
   </section>
 
   <figure class="home-preview">
-    <img class="theme-shot theme-shot-light" src="./assets/screenshots/overview-light.webp" width="2360" height="1560" decoding="async" alt="今日总览中的当前方案、作战核实入口和最近运行" />
-    <img class="theme-shot theme-shot-dark" src="./assets/screenshots/overview-dark.webp" width="2360" height="1560" decoding="async" alt="今日总览中的当前方案、作战核实入口和最近运行" />
+    <img class="theme-shot theme-shot-light" src="./assets/screenshots/overview-light.webp" width="2360" height="1560" decoding="async" alt="今日总览中的当前方案、剩余作战和最近运行" />
+    <img class="theme-shot theme-shot-dark" src="./assets/screenshots/overview-dark.webp" width="2360" height="1560" decoding="async" alt="今日总览中的当前方案、剩余作战和最近运行" />
     <figcaption>
       <div class="home-preview-summary">
-        <span>AutoMAA v0.17.4 今日总览<span class="home-caption-detail"> · 选择方案、核实作战、查看最近结果</span></span>
+        <span>AutoMAA v0.17.5 今日总览<span class="home-caption-detail"> · 选择方案、查看剩余任务与最近结果</span></span>
         <a href="./guide/getting-started#认识主窗口">认识主窗口<span aria-hidden="true"> →</span></a>
       </div>
     </figcaption>
@@ -44,7 +44,7 @@ description: macOS 上的 MAA 工作流编排器。配置客户端、账号与�
     </article>
     <article>
       <h2>有进度，也有结果</h2>
-      <p>成功步骤按方案保留当日断点。中途可安全停止，结束后查看结果与待处理事项。</p>
+      <p>每个方案都记住本轮已完成的步骤。中途可安全停止，结束后查看结果与待处理事项。</p>
       <a href="./guide/workflow">了解执行与续跑<span aria-hidden="true"> →</span></a>
     </article>
   </section>

@@ -34,10 +34,10 @@
 | 文件或目录 | 内容 |
 | --- | --- |
 | `config.json` | 客户端、账号、方案和设置 |
-| `execution-state.json` | 各方案当前轮身份、开始时间、当日轮数、成功断点及作战分阶段进度；未确认作战跨轮保留 |
+| `execution-state.json` | 各方案当前轮身份、开始时间、当日轮数、成功断点及本轮作战的分阶段进度 |
 | `fight-stage-memory.json` | 每个账号记录的常规关卡与恢复状态 |
 | `weekly-annihilation.json` | 按客户端、账号、服务器与游戏周保存的剿灭状态；参与方案共享，独立于轮次断点 |
-| `history.json` | 运行记录，包括运行结果与 MAA 更新详情 |
+| `history.json` | 历次运行的结果、所属轮次及 MAA 更新详情。开始新轮后，上次未确认的常规作战可在历史中查看 |
 | `release-notes.json` | 更新说明缓存和阅读状态 |
 | `maa-maintenance.json` | 最近一次完整 MAA 更新尝试时间 |
 | `Logs/` | 最近 30 次 maa-cli 诊断输出，以及 Runner 与定时运行输出 |
