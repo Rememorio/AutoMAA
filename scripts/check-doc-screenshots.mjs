@@ -12,6 +12,8 @@ const expectedFiles = [
   "task-settings-dark.webp",
   "task-results-light.webp",
   "task-results-dark.webp",
+  "run-log-light.webp",
+  "run-log-dark.webp",
 ];
 const expectedWidth = 2360;
 const expectedHeight = 1560;

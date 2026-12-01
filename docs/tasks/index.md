@@ -19,16 +19,16 @@
 选择任务后，在右侧任务标题旁选择“MAA 推荐参数”或“自定义参数”。推荐模式使用 AutoMAA 对齐 MAA 的设置；自定义模式使用保存的参数。反复切换不会丢失此前输入，任务停用后参数也会保留。
 
 <figure class="guide-screenshot">
-  <img class="theme-shot theme-shot-light" src="../assets/screenshots/task-settings-light.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="方案页：中列按执行顺序列出任务，右栏显示基建模式与换班设置" />
-  <img class="theme-shot theme-shot-dark" src="../assets/screenshots/task-settings-dark.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="深色方案页：中列按执行顺序列出任务，右栏显示基建模式与换班设置" />
-  <figcaption>v0.17.7 方案页。中列显示任务顺序、生效的配置和本轮状态，右栏显示所选任务的参数。</figcaption>
+  <img class="theme-shot theme-shot-light" src="../assets/screenshots/task-settings-light.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="完整日常方案选中了基建。中列列出五项任务及状态，右栏显示换班设施和 90% 的换班心情。" />
+  <img class="theme-shot theme-shot-dark" src="../assets/screenshots/task-settings-dark.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="完整日常方案选中了基建。中列列出五项任务及状态，右栏显示换班设施和 90% 的换班心情。" />
+  <figcaption>v0.17.8 方案页。选中“基建”后，在右栏选择换班设施并调整心情阈值。</figcaption>
 </figure>
 
 ::: tip 轻量日常的基建安排
 轻量日常按游戏内的预设队列换班。要改为由 MAA 搭配干员，可以选择“常规换班”。
 :::
 
-任务列表可直接拖动排序，右键菜单也提供上移、下移。每类任务在一个方案中保留一份配置。勾选行首复选框启用任务，取消勾选则停用。每项任务都有一行摘要，显示当前生效的配置。点击任务名可在右栏编辑参数，修改自动保存。任务有执行状态时，点击行尾图标会打开运行记录，显示本轮各账号执行该任务的结果。
+任务列表可直接拖动排序，右键菜单也提供上移、下移。每类任务在一个方案中保留一份配置。勾选行首复选框启用任务，取消勾选则停用。每项任务都有一行摘要，显示当前生效的配置。点击任务名可在右栏编辑参数，修改自动保存。任务有执行状态时，点击行尾图标直接查看对应日志。要比较本轮各账号的结果，右键点击任务，选择“查看各账号结果”。
 
 在“理智作战”中可以直接设置关卡、次数，以及每个账号可用多少理智药和源石。执行账号、定时和重试策略在“执行安排…”中调整。
 
