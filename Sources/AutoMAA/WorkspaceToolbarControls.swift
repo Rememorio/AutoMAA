@@ -5,6 +5,7 @@ import Foundation
 struct WorkspaceRunControlState {
     enum Presentation { case hidden, plan, stop }
     let presentation: Presentation
+    let planID: UUID?
     let canStart: Bool
     let startHelp: String
     let resumeTarget: PlanResumeTarget?
@@ -32,7 +33,8 @@ struct WorkspaceRunControlState {
         } else {
             stopHelp = "没有正在运行的游戏任务"
         }
-        guard let planID = model.commandPlanID,
+        planID = model.commandPlanID
+        guard let planID,
               let plan = model.configuration.plans.first(where: { $0.id == planID }) else {
             presentation = hasGameWorkflow ? .stop : .hidden
             canStart = false

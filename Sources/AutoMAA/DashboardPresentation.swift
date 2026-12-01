@@ -53,8 +53,10 @@ struct DashboardPlanSummary: Identifiable {
     }
 
     @MainActor func actions(using controls: WorkspaceRunControlState) -> Actions {
+        guard controls.planID == id else { return .run(enabled: false, resume: nil) }
         if runState == .configurationIncomplete { return .checkConfiguration }
-        return .run(enabled: controls.canStart, resume: controls.resumeTarget)
+        let target = controls.resumeTarget
+        return .run(enabled: controls.canStart, resume: target?.roundID == progress.resumableRoundID ? target : nil)
     }
 
     var id: UUID { plan.id }
