@@ -2,11 +2,11 @@ import AutoMAAKit
 import Foundation
 
 extension AutomationPlan {
-    func summary(for task: TaskKind) -> String {
+    func summary(for task: TaskKind, scheduleShiftName: String? = nil) -> String {
         switch task {
         case .fight: fight.taskSummary
         case .recruit: recruit.taskSummary
-        case .infrast: infrast.taskSummary
+        case .infrast: infrast.taskSummary(shiftName: scheduleShiftName)
         case .mall: mall.taskSummary
         case .award: award.taskSummary
         }
@@ -15,13 +15,22 @@ extension AutomationPlan {
 
 private extension FightConfiguration {
     var taskSummary: String {
-        var parts = weeklyAnnihilation.enabled ? ["优先剿灭", regularStageSummary] : [regularStageSummary]
-        if usesCustomSettings, let times {
-            parts.append(times > 0 ? "最多 \(times) 次" : "次数需大于 0")
-        } else if let resourceSummary {
-            parts.append(resourceSummary)
-        } else {
+        var parts: [String] = []
+        let limit = usesCustomSettings ? times : nil
+        let allowsStone = usesCustomSettings && (stone ?? 0) > 0
+        if allowsStone { parts.append(weeklyAnnihilation.enabled ? "常规作战允许碎石" : "允许碎石") }
+        if weeklyAnnihilation.enabled { parts.append("优先剿灭") }
+        parts.append(regularStageSummary)
+
+        if usesCustomSettings, (medicine ?? 0) > 0 {
+            parts.append("用理智药")
+        } else if usesCustomSettings, (medicineExpireDays ?? 0) > 0 {
+            parts.append("用临期药")
+        } else if !allowsStone && limit == nil {
             parts.append("自然理智")
+        }
+        if let limit {
+            parts.append(limit > 0 ? "最多 \(limit) 次" : "次数需大于 0")
         }
         return parts.joined(separator: " · ")
     }
@@ -33,20 +42,13 @@ private extension FightConfiguration {
             if FightStagePolicy.isAnnihilation(target) { return FightStagePreset(rawValue: target)?.title ?? target }
             return target
         }
-        return FightStagePolicy.requiresExplicitRegularStage(in: self) ? "跟随常规关卡" : "跟随游戏"
-    }
-
-    var resourceSummary: String? {
-        guard usesCustomSettings else { return nil }
-        let usesMedicine = (medicine ?? 0) > 0 || (medicineExpireDays ?? 0) > 0
-        if (stone ?? 0) > 0 { return usesMedicine ? "可用药和源石" : "可用源石" }
-        return usesMedicine ? "可用理智药" : nil
+        return FightStagePolicy.requiresExplicitRegularStage(in: self) ? "沿用常规关卡" : "当前/上次关卡"
     }
 }
 
 private extension RecruitConfiguration {
     var taskSummary: String {
-        if effectiveTimes == 0 { return "仅领取已完成的招募" }
+        if effectiveTimes == 0 { return "只领已招到的干员" }
         let count = "最多 \(effectiveTimes) 次"
         guard usesCustomSettings else { return "\(count) · 保留支援机械" }
         if expedite { return "\(count) · 使用加急许可" }
@@ -59,40 +61,59 @@ private extension RecruitConfiguration {
 }
 
 private extension InfrastConfiguration {
-    var taskSummary: String {
+    func taskSummary(shiftName: String?) -> String {
         let mode = effectiveMode
-        if mode == .customSchedule { return "\(mode.title) · 方案 \(customSchedulePlanIndex)" }
-        let action = mode == .collectOnly ? "一键轮换" : mode.title
-        if !usesCustomSettings || Set(facilities) == Set(InfrastFacility.allCases) {
-            return "\(action) · 全部设施"
+        switch mode {
+        case .fullShift:
+            guard !effectiveFacilities.isEmpty else { return "\(mode.title) · 未选设施" }
+            let mood = usesCustomSettings ? threshold : Self.maaDefaultThreshold
+            return "\(mode.title) · 心情 \(mood.formatted(.percent.precision(.fractionLength(0))))"
+        case .customSchedule:
+            guard !customSchedulePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "未选排班文件" }
+            return shiftName.map { "\(mode.title) · \($0)" } ?? mode.title
+        case .queueRotation:
+            guard let action = effectiveDrones.summary else { return mode.title }
+            return "\(mode.title) · \(action)"
         }
-        return facilities.isEmpty ? "\(action) · 未选设施" : "\(action) · \(facilities.count) 处设施"
+    }
+}
+
+private extension DroneUsage {
+    var summary: String? {
+        switch self {
+        case .notUse: nil
+        case .money: "无人机加速订单"
+        case .syntheticJade: "无人机加速合成玉订单"
+        case .combatRecord: "无人机加速作战记录"
+        case .pureGold: "无人机加速赤金"
+        case .originStone: "无人机加速源石碎片"
+        case .chip: "无人机加速芯片"
+        }
     }
 }
 
 private extension MallConfiguration {
     var taskSummary: String {
-        guard usesCustomSettings else { return "访问好友 · 购物" }
+        guard usesCustomSettings else { return "访问好友 · 信用购物" }
         var actions: [String] = []
+        if creditFight { actions.append("借助战打 OF-1") }
         if visitFriends { actions.append("访问好友") }
-        if shopping { actions.append("购物") }
-        if creditFight { actions.append("信用作战") }
+        if shopping { actions.append("信用购物") }
         return actions.isEmpty ? "领取信用" : actions.joined(separator: " · ")
     }
 }
 
 private extension AwardConfiguration {
     var taskSummary: String {
-        guard usesCustomSettings else { return "日常与周常" }
+        guard usesCustomSettings else { return "日常和周常" }
         var rewards: [String] = []
-        if dailyWeekly { rewards.append("日常与周常") }
-        if mail { rewards.append("邮件") }
         if freeRecruit { rewards.append("免费单抽") }
-        if orundum { rewards.append("幸运墙 / 签到") }
+        if dailyWeekly { rewards.append("日常和周常") }
+        if mail { rewards.append("邮件") }
+        if orundum { rewards.append("幸运墙合成玉") }
         if mining { rewards.append("限时采矿") }
-        if specialAccess { rewards.append("活动赠送") }
+        if specialAccess { rewards.append("周年庆月卡") }
         guard !rewards.isEmpty else { return "未选奖励" }
-        let firstTwo = rewards.prefix(2).joined(separator: "、")
-        return rewards.count > 2 ? "\(firstTwo)等 \(rewards.count) 项" : firstTwo
+        return rewards.joined(separator: "、")
     }
 }

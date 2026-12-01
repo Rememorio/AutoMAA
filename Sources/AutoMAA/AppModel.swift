@@ -339,6 +339,7 @@ final class AppModel: ObservableObject {
         notificationTask?.cancel()
         notificationTestTask?.cancel()
         scheduleSynchronizationTask?.cancel()
+        schedulePreviewTask?.cancel()
     }
 
     var activeClientCount: Int {
@@ -431,12 +432,38 @@ final class AppModel: ObservableObject {
         return configuration.plans.first(where: { $0.id == currentPlanID })
     }
 
+    @Published private(set) var schedulePreviews: [URL: InfrastSchedulePreview] = [:]
+    private var schedulePreviewTask: Task<Void, Never>?
+
+    var scheduleFiles: Set<URL> {
+        Set(configuration.plans.compactMap { $0.infrast.customScheduleFile })
+    }
+
+    func reloadSchedulePreviews() {
+        schedulePreviewTask?.cancel()
+        let files = scheduleFiles
+        guard !files.isEmpty else {
+            if !schedulePreviews.isEmpty { schedulePreviews = [:] }
+            return
+        }
+        schedulePreviewTask = Task { [weak self] in
+            var previews: [URL: InfrastSchedulePreview] = [:]
+            for file in files {
+                previews[file] = await InfrastSchedulePreview.load(from: file)
+                guard !Task.isCancelled else { return }
+            }
+            self?.schedulePreviews = previews
+        }
+    }
+
     func readinessIssues(for planID: UUID?) -> [ReadinessIssue] {
         ConfigurationValidator.readinessProblems(
             in: configuration,
             planID: planID,
             fightStageMemory: fightStageMemory
-        )
+        ) { file, index in
+            try schedulePreviews[file]?.result.get().validate(shiftAt: index)
+        }
     }
 
     func planReadiness(for planID: UUID) -> PlanReadiness {
@@ -642,8 +669,10 @@ final class AppModel: ObservableObject {
     func runPlan(_ planID: UUID, request: WorkflowRunRequest = .newRound,
                  decision: FightRetryReview? = nil, includedSteps: Set<WorkflowStep> = []) {
         reloadActivityHistory()
-        let issues = readinessIssues(for: planID)
-        guard canRun(planID: planID) else {
+        let issues = ConfigurationValidator.readinessProblems(in: configuration, planID: planID,
+                                                              fightStageMemory: fightStageMemory)
+        guard !isWorkflowRunning, !applicationUpdateState.blocksWorkflow,
+              !issues.contains(where: { $0.severity == .error }) else {
             showFeedback(issues.first(where: { $0.severity == .error })?.message ?? "当前方案无法运行", tone: .error)
             return
         }
@@ -1989,7 +2018,8 @@ final class AppModel: ObservableObject {
         reloadActivityHistory()
         guard !isWorkflowRunning else { return }
         if enabled,
-           let issue = readinessIssues(for: planID).first(where: { $0.severity == .error }) {
+           let issue = ConfigurationValidator.readinessProblems(in: configuration, planID: planID, fightStageMemory: fightStageMemory)
+               .first(where: { $0.severity == .error }) {
             if let index = configuration.plans.firstIndex(where: { $0.id == planID }) {
                 configuration.plans[index].schedule.enabled = false
             }

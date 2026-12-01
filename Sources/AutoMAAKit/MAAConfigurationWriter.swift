@@ -170,46 +170,7 @@ public struct MAAConfigurationWriter: Sendable {
                 ]
             }
         case .infrast:
-            if plan.infrast.usesCustomSettings {
-                parameters = [
-                    "mode": plan.infrast.effectiveMode.rawValue,
-                    "facility": plan.infrast.facilities.map(\.rawValue),
-                    "drones": plan.infrast.drones.rawValue,
-                    "threshold": plan.infrast.threshold,
-                    "replenish": plan.infrast.replenish,
-                    "dorm_notstationed_enabled": plan.infrast.dormNotStationed,
-                    "dorm_trust_enabled": plan.infrast.dormTrust,
-                    "continue_training": plan.infrast.continueTraining,
-                    "reception_message_board": plan.infrast.receptionMessageBoard,
-                    "reception_clue_exchange": plan.infrast.receptionClueExchange,
-                    "reception_send_clue": plan.infrast.receptionSendClue,
-                    "filename": plan.infrast.mode == .customSchedule
-                        ? plan.infrast.customSchedulePath.trimmingCharacters(in: .whitespacesAndNewlines)
-                        : "",
-                    "plan_index": plan.infrast.mode == .customSchedule
-                        ? plan.infrast.customSchedulePlanIndex
-                        : 0,
-                ]
-            } else {
-                parameters = [
-                    "mode": plan.infrast.effectiveMode.rawValue,
-                    "facility": [
-                        "Mfg", "Trade", "Control", "Power", "Reception",
-                        "Office", "Dorm", "Processing", "Training",
-                    ],
-                    "drones": "_NotUse",
-                    "threshold": InfrastConfiguration.maaDefaultThreshold,
-                    "replenish": false,
-                    "dorm_notstationed_enabled": false,
-                    "dorm_trust_enabled": false,
-                    "continue_training": true,
-                    "reception_message_board": true,
-                    "reception_clue_exchange": true,
-                    "reception_send_clue": true,
-                    "filename": "",
-                    "plan_index": 0,
-                ]
-            }
+            parameters = infrastParameters(plan.infrast)
         case .mall:
             if plan.mall.usesCustomSettings {
                 parameters = [
@@ -260,6 +221,37 @@ public struct MAAConfigurationWriter: Sendable {
 
         try writeTaskFile(name: taskName(planID: plan.id, clientID: client.id, accountID: account.id, task: task),
                           title: task.title, type: maaTaskType(task), parameters: parameters, client: client)
+    }
+
+    private func infrastParameters(_ configuration: InfrastConfiguration) -> [String: Any] {
+        let mode = configuration.effectiveMode
+        let facilities = configuration.effectiveFacilities
+        var result: [String: Any] = ["mode": mode.rawValue, "facility": facilities.map(\.rawValue)]
+        guard configuration.usesCustomSettings else {
+            result["threshold"] = InfrastConfiguration.maaDefaultThreshold
+            result["continue_training"] = true
+            return result
+        }
+
+        if mode == .customSchedule {
+            result["filename"] = configuration.customSchedulePath.trimmingCharacters(in: .whitespacesAndNewlines)
+            result["plan_index"] = configuration.customSchedulePlanIndex
+        } else if configuration.effectiveDrones != .notUse {
+            result["drones"] = configuration.effectiveDrones.rawValue
+        }
+        if mode != .queueRotation { result["threshold"] = configuration.threshold }
+        if facilities.contains(.dorm) {
+            if configuration.dormTrust { result["dorm_trust_enabled"] = true }
+            if configuration.dormNotStationed { result["dorm_notstationed_enabled"] = true }
+        }
+        if configuration.replenish, facilities.contains(.manufacturing) { result["replenish"] = true }
+        if configuration.continueTraining, facilities.contains(.training) { result["continue_training"] = true }
+        if facilities.contains(.reception) {
+            result["reception_message_board"] = configuration.receptionMessageBoard
+            result["reception_clue_exchange"] = configuration.receptionClueExchange
+            result["reception_send_clue"] = configuration.receptionSendClue
+        }
+        return result
     }
 
     private func writeTaskFile(name: String, title: String, type: String,

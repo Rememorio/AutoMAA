@@ -5,39 +5,20 @@ import Testing
 
 @Suite("Continuation presentation")
 struct ContinuationPresentationTests {
-    @Test("the plan list shows the effective regular fight budget independently of selection and configured overrides")
-    func regularFightListBudget() {
-        var fight = FightConfiguration()
-        #expect(fight.regularFightBudgetSummary == "自然理智")
-        fight.stone = 0
-        fight.medicine = 0
-        fight.times = 4
-        #expect(fight.regularFightBudgetSummary == "自然理智 · 每账号最多 4 次")
-        fight.stone = 2
-        fight.medicine = 5
-        fight.medicineExpireDays = 2
-        #expect(fight.regularFightBudgetSummary == "每账号源石最多 2 颗 · 理智药最多 5 瓶 · 使用 2 天内到期药 · 最多 4 次")
-        fight.weeklyAnnihilation.enabled = true
-        #expect(fight.regularFightBudgetSummary?.hasPrefix("常规 · 每账号源石最多 2 颗") == true)
-        fight.usesCustomSettings = false
-        #expect(fight.regularFightBudgetSummary == "常规 · 自然理智")
-        fight.enabled = false
-        #expect(fight.regularFightBudgetSummary == nil)
-    }
-
-    @Test("collapsed fight settings disclose configured resource limits and ignore inactive overrides")
+    @Test("collapsed fight settings summarize only active controls inside the disclosure")
     func collapsedFightSettings() {
         var fight = FightConfiguration()
-        #expect(fight.advancedOptionsSummary == nil)
         fight.stone = 0
         fight.medicine = 3
+        fight.drGrandet = true
+        #expect(fight.advancedOptionsSummary == nil)
         fight.medicineExpireDays = 2
         fight.fallbackStage = "1-7"
-        #expect(fight.advancedOptionsSummary == "每账号源石最多 0 颗 · 理智药最多 3 瓶 · 使用 2 天内到期药 · 兜底 1-7")
+        #expect(fight.advancedOptionsSummary == "用 2 天内到期的理智药 · 备用关卡 1-7")
+        fight.stone = 3
+        #expect(fight.advancedOptionsSummary?.contains("博朗台碎石") == true)
         fight.usesCustomSettings = false
         #expect(fight.advancedOptionsSummary == nil)
-        fight.usesCustomSettings = true
-        #expect(fight.advancedOptionsSummary?.contains("源石最多 0 颗") == true)
     }
 
     @Test("pending accounts are scoped to a client and show each recoverable task once")

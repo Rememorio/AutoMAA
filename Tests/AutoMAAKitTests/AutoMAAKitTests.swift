@@ -184,7 +184,7 @@ final class AutoMAAKitTests: XCTestCase {
         XCTAssertTrue(config.clients.isEmpty)
         XCTAssertEqual(config.plans.count, 2)
         XCTAssertEqual(config.plans[0].name, "轻量日常")
-        XCTAssertEqual(config.plans[0].infrast.mode, .collectOnly)
+        XCTAssertEqual(config.plans[0].infrast.mode, .queueRotation)
         XCTAssertFalse(config.plans[0].mall.enabled)
         XCTAssertEqual(config.plans[0].schedule.rules.count, 1)
         XCTAssertEqual(config.plans[0].schedule.rules[0].weekdays, ScheduleWeekday.everyDay)
@@ -895,7 +895,8 @@ final class AutoMAAKitTests: XCTestCase {
 
         let infrast = try generatedParams(.infrast, plan: plan, client: client, account: account, writer: writer, root: root)
         XCTAssertEqual(infrast["mode"] as? Int, 0)
-        XCTAssertEqual((infrast["facility"] as? [String])?.count, 9)
+        XCTAssertEqual(infrast["facility"] as? [String],
+                       ["Mfg", "Trade", "Control", "Power", "Reception", "Office", "Dorm", "Training"])
         XCTAssertEqual(infrast["threshold"] as? Double, 0.3)
 
         let mall = try generatedParams(.mall, plan: plan, client: client, account: account, writer: writer, root: root)
@@ -918,40 +919,78 @@ final class AutoMAAKitTests: XCTestCase {
         let complete = try generatedParams(.infrast, plan: config.plans[1], client: client, account: account, writer: writer, root: root)
         XCTAssertEqual(light["mode"] as? Int, 20_000)
         XCTAssertEqual(light["drones"] as? String, "Money")
+        XCTAssertEqual(light["facility"] as? [String], ["Mfg", "Trade", "Reception"])
+        XCTAssertNil(light["threshold"])
+        XCTAssertNil(light["dorm_notstationed_enabled"])
+        XCTAssertNil(light["filename"])
         XCTAssertEqual(complete["mode"] as? Int, 0)
-        XCTAssertEqual((complete["facility"] as? [String])?.count, 9)
+        XCTAssertEqual(complete["facility"] as? [String],
+                       ["Mfg", "Trade", "Control", "Power", "Reception", "Office", "Dorm", "Training"])
         XCTAssertEqual(complete["threshold"] as? Double, 0.9)
     }
 
-    func testLowFullShiftThresholdProducesNonBlockingFatigueWarning() {
+    func testRotationUsesOnlySupportedFacilitiesAndKeepsTheStoredSelection() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let writer = MAAConfigurationWriter(directories: AppDirectories(root: root))
         var config = populatedConfiguration()
-        config.plans[1].infrast.threshold = 0.3
-
-        let problems = ConfigurationValidator.structuralProblems(in: config)
-        let warning = problems.first { $0.id.contains("threshold-fatigue-risk") }
-
-        XCTAssertEqual(warning?.severity, .warning)
-        XCTAssertTrue(warning?.message.contains("上岗最低心情为 30%") == true)
-        XCTAssertFalse(problems.contains { $0.severity == .error && $0.id.contains("threshold") })
-
-        config.plans[1].infrast.threshold = 0.9
-        XCTAssertFalse(ConfigurationValidator.structuralProblems(in: config).contains {
-            $0.id.contains("threshold-fatigue-risk")
-        })
+        config.plans[0].infrast.facilities = [.training, .dorm, .processing, .office, .reception, .power, .control]
+        config.plans[0].infrast.drones = .money
+        config.plans[0].infrast.receptionSendClue = false
+        config.plans[0].infrast.dormTrust = true
+        let stored = try JSONEncoder().encode(config.plans[0].infrast)
+        let decoded = try JSONDecoder().decode(InfrastConfiguration.self, from: stored)
+        XCTAssertEqual(decoded.facilities, config.plans[0].infrast.facilities)
+        XCTAssertEqual(decoded.mode.rawValue, 20_000)
+        XCTAssertEqual(decoded.effectiveDrones, .notUse)
+        try writer.prepare(config)
+        let client = config.clients[0]
+        let params = try generatedParams(.infrast, plan: config.plans[0], client: client,
+                                         account: client.accounts[0], writer: writer, root: root)
+        XCTAssertEqual(params["facility"] as? [String], ["Training", "Reception"])
+        XCTAssertEqual(params["reception_send_clue"] as? Bool, false)
+        XCTAssertEqual(params["continue_training"] as? Bool, true)
+        XCTAssertNil(params["drones"])
+        XCTAssertNil(params["dorm_trust_enabled"])
+        config.plans[0].infrast.facilities = [.dorm]
+        try writer.prepare(config)
+        let rotation = try generatedParams(.infrast, plan: config.plans[0], client: client,
+                                           account: client.accounts[0], writer: writer, root: root)
+        XCTAssertEqual(rotation["mode"] as? Int, 20_000)
+        XCTAssertEqual(rotation["facility"] as? [String], [])
     }
 
-    func testReadinessOmitsWarningsFromOtherPlansButKeepsTheirStructuralErrors() {
+    func testExistingProcessingOnlySelectionStillAllowsOtherTasksToRun() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var config = populatedConfiguration()
+        config.plans[0].infrast.mode = .fullShift
+        config.plans[0].infrast.facilities = [.processing]
+        let writer = MAAConfigurationWriter(directories: AppDirectories(root: root))
+        try writer.prepare(config)
+        let client = config.clients[0]
+        let params = try generatedParams(.infrast, plan: config.plans[0], client: client,
+                                         account: client.accounts[0], writer: writer, root: root)
+        XCTAssertEqual(params["facility"] as? [String], [])
+        config.plans[0].infrast.mode = .customSchedule
+        XCTAssertEqual(config.plans[0].infrast.effectiveFacilities, [.processing])
+    }
+
+    func testAnyValidShiftMoodIsAcceptedAndUnusedRotationThresholdIsIgnored() {
+        var config = populatedConfiguration()
+        config.plans[0].infrast.threshold = 1.2
+        for threshold in [0.0, 0.3, 0.9, 1.0] {
+            config.plans[1].infrast.threshold = threshold
+            XCTAssertFalse(ConfigurationValidator.structuralProblems(in: config).contains { $0.id.contains("threshold") })
+        }
+    }
+
+    func testReadinessKeepsStructuralErrorsFromOtherPlans() {
         var config = populatedConfiguration()
         let selectedPlanID = config.plans[0].id
         let otherPlanID = config.plans[1].id
-        config.plans[1].infrast.threshold = 0.3
-
-        var problems = ConfigurationValidator.readinessProblems(in: config, planID: selectedPlanID)
-
-        XCTAssertFalse(problems.contains { $0.id.contains("threshold-fatigue-risk") })
-
         config.plans[1].infrast.threshold = -0.1
-        problems = ConfigurationValidator.readinessProblems(in: config, planID: selectedPlanID)
+        let problems = ConfigurationValidator.readinessProblems(in: config, planID: selectedPlanID)
         let blocker = problems.first { $0.id.contains("infrast-threshold") }
 
         XCTAssertEqual(blocker?.severity, .error)
@@ -1067,6 +1106,32 @@ final class AutoMAAKitTests: XCTestCase {
         XCTAssertEqual(params["mode"] as? Int, 10_000)
         XCTAssertEqual(params["filename"] as? String, "/tmp/automaa-test-schedule.json")
         XCTAssertEqual(params["plan_index"] as? Int, 3)
+        XCTAssertNil(params["drones"])
+        XCTAssertEqual(params["threshold"] as? Double, config.plans[0].infrast.threshold)
+    }
+
+    func testCustomShiftMustStillExistInTheSelectedFileAtPreflight() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appending(path: "schedule.json")
+        var config = populatedConfiguration()
+        config.plans[0].infrast.mode = .customSchedule
+        config.plans[0].infrast.customSchedulePath = file.path
+        config.plans[0].infrast.customSchedulePlanIndex = 1
+        func scheduleIssue() -> String? {
+            ConfigurationValidator.readinessProblems(in: config, planID: config.plans[0].id)
+                .first { $0.id.hasPrefix("plan-custom-infrast") }?.id
+        }
+        XCTAssertEqual(scheduleIssue(), "plan-custom-infrast-invalid")
+        try Data(#"{"plans":[{"rooms":{}},{"rooms":{}}]}"#.utf8).write(to: file, options: .atomic)
+        XCTAssertNil(scheduleIssue())
+        try Data(#"{"plans":[{"rooms":{}}]}"#.utf8).write(to: file, options: .atomic)
+        XCTAssertEqual(scheduleIssue(), "plan-custom-infrast-invalid")
+        try Data("{}".utf8).write(to: file, options: .atomic)
+        XCTAssertEqual(scheduleIssue(), "plan-custom-infrast-invalid")
+        config.plans[0].infrast.mode = .queueRotation
+        XCTAssertNil(scheduleIssue())
     }
 
     func testGeneratedTasksAreScopedByPlan() throws {
@@ -3441,7 +3506,7 @@ final class AutoMAAKitTests: XCTestCase {
             plan.recruit.times = retainedTimes
             XCTAssertEqual(policy.taskTimeout(for: .recruit, plan: plan), 420)
         }
-        for retainedMode in [InfrastMode.collectOnly, .customSchedule] {
+        for retainedMode in [InfrastMode.queueRotation, .customSchedule] {
             plan.infrast.mode = retainedMode
             XCTAssertEqual(policy.taskTimeout(for: .infrast, plan: plan), 1_800)
         }
@@ -3466,7 +3531,7 @@ final class AutoMAAKitTests: XCTestCase {
         XCTAssertEqual(policy.taskTimeout(for: .recruit, plan: plan), 300)
         plan.recruit.times = 12
         XCTAssertEqual(policy.taskTimeout(for: .recruit, plan: plan), 900)
-        plan.infrast.mode = .collectOnly
+        plan.infrast.mode = .queueRotation
         XCTAssertEqual(policy.taskTimeout(for: .infrast, plan: plan), 900)
         plan.infrast.mode = .fullShift
         XCTAssertEqual(policy.taskTimeout(for: .infrast, plan: plan), 1_800)

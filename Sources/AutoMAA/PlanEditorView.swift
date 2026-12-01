@@ -18,6 +18,10 @@ struct PlanEditorView: View {
     @Binding var plan: AutomationPlan
     @State private var showsRename = false
     @State private var confirmsDelete = false
+    private var currentSchedule: InfrastSchedulePreview? {
+        guard let file = plan.infrast.customScheduleFile else { return nil }
+        return model.schedulePreviews[file]
+    }
 
     private var selection: PlanWorkspaceSelection {
         get { model.planWorkspaceSelections[plan.id] ?? .init(plan: plan) }
@@ -30,7 +34,8 @@ struct PlanEditorView: View {
         return WorkspaceColumns {
             taskList(statuses, progress: progress)
         } detail: {
-            PlanTaskInspector(plan: $plan, task: selection.task)
+            PlanTaskInspector(plan: $plan, task: selection.task, schedule: currentSchedule,
+                              reloadSchedule: model.reloadSchedulePreviews)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .workspaceToolbar(for: .plan(plan.id), title: plan.displayName, actions: toolbarActions)
@@ -120,7 +125,7 @@ struct PlanEditorView: View {
     }
 
     private func taskRow(_ task: TaskKind, status: PlanTaskStatus, accounts: [PlanTaskStatusSnapshot.Account]) -> some View {
-        let summary = plan.summary(for: task)
+        let summary = plan.summary(for: task, scheduleShiftName: currentSchedule?.catalog?.name(at: plan.infrast.customSchedulePlanIndex))
         let completed = accounts.filter { $0.status == .success }.count
         let statusDescription = status == .partial ? "\(accounts.count) 个账号中已有 \(completed) 个完成" : status.description
         return HStack(spacing: 8) {

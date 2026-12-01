@@ -108,7 +108,7 @@ struct MAACommandTimeoutPolicy: Sendable, Equatable {
     let recruitBase: TimeInterval
     let recruitPerSlot: TimeInterval
     let recruitMaximum: TimeInterval
-    let infrastCollectOnly: TimeInterval
+    let infrastQueueRotation: TimeInterval
     let infrastFullShift: TimeInterval
     let infrastCustomSchedule: TimeInterval
     let mall: TimeInterval
@@ -122,7 +122,7 @@ struct MAACommandTimeoutPolicy: Sendable, Equatable {
         recruitBase: 180,
         recruitPerSlot: 60,
         recruitMaximum: 900,
-        infrastCollectOnly: 900,
+        infrastQueueRotation: 900,
         infrastFullShift: 1_800,
         infrastCustomSchedule: 3_600,
         mall: 600,
@@ -137,7 +137,7 @@ struct MAACommandTimeoutPolicy: Sendable, Equatable {
             min(recruitMaximum, recruitBase + recruitPerSlot * Double(max(0, plan.recruit.effectiveTimes)))
         case .infrast:
             switch plan.infrast.effectiveMode {
-            case .collectOnly: infrastCollectOnly
+            case .queueRotation: infrastQueueRotation
             case .fullShift: infrastFullShift
             case .customSchedule: infrastCustomSchedule
             }

@@ -154,6 +154,14 @@ public enum DroneUsage: String, Codable, CaseIterable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
+    package var facility: InfrastFacility? {
+        switch self {
+        case .notUse: nil
+        case .money, .syntheticJade: .trading
+        case .combatRecord, .pureGold, .originStone, .chip: .manufacturing
+        }
+    }
+
     public var title: String {
         switch self {
         case .notUse: "不使用"
@@ -170,23 +178,31 @@ public enum DroneUsage: String, Codable, CaseIterable, Identifiable, Sendable {
 public enum InfrastMode: Int, Codable, CaseIterable, Identifiable, Sendable {
     case fullShift = 0
     case customSchedule = 10_000
-    case collectOnly = 20_000
+    case queueRotation = 20_000
 
     public var id: Int { rawValue }
 
     public var title: String {
         switch self {
-        case .fullShift: "完整换班"
+        case .fullShift: "常规换班"
         case .customSchedule: "自定义排班"
-        case .collectOnly: "仅收菜"
+        case .queueRotation: "队列轮换"
+        }
+    }
+
+    package var availableFacilities: [InfrastFacility] {
+        switch self {
+        case .fullShift: [.manufacturing, .trading, .control, .power, .reception, .office, .dorm, .training]
+        case .customSchedule: InfrastFacility.allCases
+        case .queueRotation: [.manufacturing, .trading, .reception, .training]
         }
     }
 
     public var detail: String {
         switch self {
-        case .fullShift: "由 MAA 计算所选设施的干员组合并进行完整换班。"
-        case .customSchedule: "读取 MAA 基建排班文件，并执行其中指定的方案。"
-        case .collectOnly: "一键轮换模式：保留收取产物、无人机与会客室逻辑，不进行常规换班。"
+        case .fullShift: "由 MAA 给选中的设施安排干员。"
+        case .customSchedule: "按排班文件中选好的班次换班。"
+        case .queueRotation: "按游戏里设好的队列换班。"
         }
     }
 }
@@ -312,7 +328,7 @@ public struct InfrastConfiguration: Codable, Equatable, Sendable {
 
     public var enabled = true
     public var settingsMode = TaskSettingsMode.custom
-    public var mode = InfrastMode.collectOnly
+    public var mode = InfrastMode.queueRotation
     public var facilities: [InfrastFacility] = [.manufacturing, .trading, .reception]
     public var drones = DroneUsage.money
     public var threshold = InfrastConfiguration.dailyFullShiftThreshold
@@ -328,12 +344,34 @@ public struct InfrastConfiguration: Codable, Equatable, Sendable {
 
     package var effectiveMode: InfrastMode { usesCustomSettings ? mode : .fullShift }
 
+    package var customScheduleFile: URL? {
+        let path = customSchedulePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        return effectiveMode == .customSchedule && !path.isEmpty ? URL(fileURLWithPath: path) : nil
+    }
+
+    package var effectiveFacilities: [InfrastFacility] {
+        let available = effectiveMode.availableFacilities
+        return usesCustomSettings ? facilities.filter(available.contains) : available
+    }
+
+    package var availableDrones: [DroneUsage] {
+        guard effectiveMode != .customSchedule else { return [.notUse] }
+        let enabled = effectiveFacilities
+        return DroneUsage.allCases.filter { usage in
+            usage.facility.map(enabled.contains) ?? true
+        }
+    }
+
+    package var effectiveDrones: DroneUsage {
+        usesCustomSettings && availableDrones.contains(drones) ? drones : .notUse
+    }
+
     public init() {}
 
     public static var fullShift: InfrastConfiguration {
         var value = InfrastConfiguration()
         value.mode = .fullShift
-        value.facilities = InfrastFacility.allCases
+        value.facilities = InfrastMode.fullShift.availableFacilities
         value.drones = .money
         return value
     }

@@ -56,6 +56,9 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .autoMAAOpenSettings)) { _ in
             openSettings()
         }
+        .onChange(of: model.scheduleFiles, initial: true) { _, _ in
+            model.reloadSchedulePreviews()
+        }
         .onChange(of: model.configuration) { _, _ in
             model.scheduleSave()
         }
@@ -63,6 +66,7 @@ struct RootView: View {
             if phase == .active {
                 model.reloadActivityHistory()
                 model.refreshNotificationAuthorization()
+                model.reloadSchedulePreviews()
             }
         }
         .onChange(of: model.selection) { _, selection in

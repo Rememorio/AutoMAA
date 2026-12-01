@@ -145,6 +145,18 @@ public enum ConfigurationValidator {
         fightStageMemory: FightStageMemory = .init(),
         fileManager: FileManager = .default
     ) -> [ConfigurationProblem] {
+        readinessProblems(in: configuration, planID: planID, fightStageMemory: fightStageMemory, fileManager: fileManager) { file, index in
+            try InfrastScheduleCatalog.read(from: file).validate(shiftAt: index)
+        }
+    }
+
+    package static func readinessProblems(
+        in configuration: AppConfiguration,
+        planID: UUID?,
+        fightStageMemory: FightStageMemory,
+        fileManager: FileManager = .default,
+        validateSchedule: (URL, Int) throws -> Void
+    ) -> [ConfigurationProblem] {
         var result = structuralProblems(in: configuration)
         if let planID {
             result.removeAll { problem in
@@ -186,19 +198,8 @@ public enum ConfigurationValidator {
                 scope: .plan(plan.id)
             ))
         }
-        if plan.infrast.enabled,
-           plan.infrast.usesCustomSettings,
-           plan.infrast.mode == .customSchedule {
-            let path = plan.infrast.customSchedulePath.trimmingCharacters(in: .whitespacesAndNewlines)
-            var isDirectory = ObjCBool(false)
-            if path.isEmpty || !fileManager.fileExists(atPath: path, isDirectory: &isDirectory) || isDirectory.boolValue {
-                result.append(.init(
-                    id: "plan-custom-infrast-missing",
-                    severity: .error,
-                    message: "「\(planName)」的自定义基建排班文件不存在",
-                    scope: .plan(plan.id)
-                ))
-            }
+        if let problem = scheduleProblem(for: plan, validateSchedule: validateSchedule) {
+            result.append(problem)
         }
 
         let activeClients = configuration.clients.filter { client in
@@ -320,6 +321,23 @@ public enum ConfigurationValidator {
         return result
     }
 
+    private static func scheduleProblem(
+        for plan: AutomationPlan, validateSchedule: (URL, Int) throws -> Void
+    ) -> ConfigurationProblem? {
+        guard plan.infrast.enabled, plan.infrast.effectiveMode == .customSchedule else { return nil }
+        guard let file = plan.infrast.customScheduleFile else {
+            return .init(id: "plan-custom-infrast-missing", severity: .error,
+                         message: "请为「\(plan.displayName)」选择排班文件。", scope: .plan(plan.id))
+        }
+        do {
+            try validateSchedule(file, plan.infrast.customSchedulePlanIndex)
+        } catch {
+            return .init(id: "plan-custom-infrast-invalid", severity: .error,
+                         message: "「\(plan.displayName)」\(error.localizedDescription)", scope: .plan(plan.id))
+        }
+        return nil
+    }
+
     private static func validate(
         _ value: FightConfiguration,
         prefix: String,
@@ -399,37 +417,30 @@ public enum ConfigurationValidator {
         into result: inout [ConfigurationProblem]
     ) {
         let name = plan.displayName
-        if value.mode != .customSchedule,
-           (value.facilities.isEmpty || Set(value.facilities).count != value.facilities.count) {
+        let facilities = value.effectiveFacilities
+        let hasNoSelection = value.mode == .fullShift && value.facilities.isEmpty
+        let hasDuplicates = value.mode != .customSchedule && Set(facilities).count != facilities.count
+        if hasNoSelection || hasDuplicates {
             result.append(.init(
                 id: "\(prefix)-facilities",
                 severity: .error,
-                message: "「\(name)」必须选择至少一个且不重复的基建设施",
+                message: hasNoSelection ? "「\(name)」至少需要选择一个基建设施" : "「\(name)」选中了重复的基建设施",
                 scope: .plan(plan.id)
             ))
         }
-        if !(0...1).contains(value.threshold) {
+        if value.mode != .queueRotation, !(0...1).contains(value.threshold) {
             result.append(.init(
                 id: "\(prefix)-threshold",
                 severity: .error,
-                message: "「\(name)」的基建心情阈值必须在 0 到 1 之间",
-                scope: .plan(plan.id)
-            ))
-        } else if value.mode == .fullShift,
-                  value.threshold < InfrastConfiguration.dailyFullShiftThreshold {
-            let percentage = Int((value.threshold * 100).rounded())
-            result.append(.init(
-                id: "\(prefix)-threshold-fatigue-risk",
-                severity: .warning,
-                message: "「\(name)」的上岗最低心情为 \(percentage)%；阈值只在换班时筛选候选干员，每天一次完整换班建议使用 90%，否则干员可能在下次换班前疲劳",
+                message: "「\(name)」的换班心情必须在 0% 到 100% 之间",
                 scope: .plan(plan.id)
             ))
         }
-        if value.customSchedulePlanIndex < 0 {
+        if value.mode == .customSchedule, value.customSchedulePlanIndex < 0 {
             result.append(.init(
                 id: "\(prefix)-plan-index",
                 severity: .error,
-                message: "「\(name)」的基建排班方案序号不能为负数",
+                message: "「\(name)」需要重新选择班次",
                 scope: .plan(plan.id)
             ))
         }

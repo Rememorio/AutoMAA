@@ -7,6 +7,8 @@ struct PlanTaskInspector: View {
     @EnvironmentObject private var model: AppModel
     @Binding var plan: AutomationPlan
     let task: TaskKind
+    let schedule: InfrastSchedulePreview?
+    let reloadSchedule: () -> Void
     @State private var useCustomFightStage: Bool?
     @State private var fightStageEditor: FightStageEditorContext?
     @State private var showsMoreFightSettings = false
@@ -116,11 +118,14 @@ struct PlanTaskInspector: View {
                         parameterHint("填写要执行的固定关卡。", warning: true)
                     }
                 }
+                optionalStepper("使用理智药", field: .medicine, value: $plan.fight.medicine, defaultValue: 999, range: 0...999, unit: "瓶")
+                optionalStepper("使用源石", field: .stone, value: $plan.fight.stone, defaultValue: 0, range: 0...99, unit: "颗")
                 optionalStepper("限制作战次数", field: .times, value: $plan.fight.times, defaultValue: 5, range: 1...9_999, unit: "次")
+                parameterHint("次数、理智药和源石都按每个账号单独计算。")
                 menuField("连战次数", selection: $plan.fight.series) {
                     Text("MAA 默认（1 次）").tag(Int?.none)
                     Text("保持游戏连战次数").tag(Int?.some(-1))
-                    Text("AUTO").tag(Int?.some(0))
+                    Text("自动").tag(Int?.some(0))
                     ForEach(1...10, id: \.self) { value in
                         Text("\(value) 次").tag(Int?.some(value))
                     }
@@ -130,11 +135,11 @@ struct PlanTaskInspector: View {
 
             DisclosureGroup(isExpanded: $showsMoreFightSettings) {
                 VStack(alignment: .leading, spacing: 10) {
-                    fieldRow("兜底关卡") {
+                    fieldRow("备用关卡") {
                         TextField("可选，留空关闭", text: $plan.fight.fallbackStage)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: FormWidth.stage)
-                            .accessibilityLabel("兜底关卡，留空关闭")
+                            .accessibilityLabel("备用关卡，留空关闭")
                             .help(fallbackExplanation)
                     }
                     if !plan.fight.fallbackStage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -142,12 +147,11 @@ struct PlanTaskInspector: View {
                     }
                     optionalStepper("临期理智药", field: .medicineExpireDays, value: $plan.fight.medicineExpireDays, defaultValue: 2, range: 1...365, unit: "天内")
                     if plan.fight.medicineExpireDays != nil {
-                        parameterHint("临期药单独计数，可超出普通药额度。")
+                        parameterHint("临期药不占上面的理智药数量。")
                     }
-                    optionalStepper("普通理智药额度", field: .medicine, value: $plan.fight.medicine, defaultValue: 999, range: 0...999, unit: "瓶")
-                    optionalStepper("源石额度", field: .stone, value: $plan.fight.stone, defaultValue: 0, range: 0...99, unit: "颗")
-                    Toggle("博朗台碎石模式", isOn: $plan.fight.drGrandet)
-                    parameterHint("理智药和源石额度按账号计算。")
+                    if (plan.fight.stone ?? 0) > 0 {
+                        Toggle("博朗台碎石模式", isOn: $plan.fight.drGrandet)
+                    }
                 }
                 .padding(.top, 8)
                 .disabled(model.isWorkflowRunning)
@@ -170,7 +174,7 @@ struct PlanTaskInspector: View {
                 menuField("本周开始日", selection: $plan.fight.weeklyAnnihilation.startDay) {
                     ForEach(ScheduleWeekday.allCases) { day in Text(day.title).tag(day) }
                 }
-                parameterHint("仅用自然理智；按各服游戏周计算，账号进度跨方案共享。")
+                parameterHint("剿灭只用自然理智。每个账号按所在服务器结算，每周进度在各方案间共享。")
             }
         }
     }
@@ -178,130 +182,214 @@ struct PlanTaskInspector: View {
     private var recruitParameters: some View {
         VStack(alignment: .leading, spacing: 20) {
             PlanFormSection("招募安排") {
-                Stepper("招募次数：\(plan.recruit.times)", value: $plan.recruit.times, in: 0...12)
+                Stepper("最多招募 \(plan.recruit.times) 次", value: $plan.recruit.times, in: 0...12)
                     .fixedSize(horizontal: true, vertical: false)
-                Toggle("刷新招募标签", isOn: $plan.recruit.refresh)
-                Toggle("使用加急许可", isOn: $plan.recruit.expedite)
-            }
-            PlanFormSection("自动确认星级") {
-                HStack(spacing: 12) {
-                    Toggle("3 星", isOn: $plan.recruit.autoConfirm3)
-                    Toggle("4 星", isOn: $plan.recruit.autoConfirm4)
-                    Toggle("5 星", isOn: $plan.recruit.autoConfirm5)
-                    Toggle("6 星", isOn: $plan.recruit.autoConfirm6)
+                if plan.recruit.times == 0 {
+                    parameterHint("只领已招到的干员。")
+                } else {
+                    Toggle("自动刷新 3 星标签", isOn: $plan.recruit.refresh)
+                    Toggle("使用加急许可", isOn: $plan.recruit.expedite)
                 }
-                .toggleStyle(.checkbox)
             }
-            PlanFormSection("标签策略") {
-                menuField("额外标签", selection: $plan.recruit.extraTagsMode) {
-                    ForEach(RecruitExtraTagsMode.allCases) { mode in Text(mode.title).tag(mode) }
+            if plan.recruit.times > 0 {
+                PlanFormSection("自动确认星级") {
+                    HStack(spacing: 12) {
+                        Toggle("3 星", isOn: $plan.recruit.autoConfirm3)
+                        Toggle("4 星", isOn: $plan.recruit.autoConfirm4)
+                        Toggle("5 星", isOn: $plan.recruit.autoConfirm5)
+                        Toggle("6 星", isOn: $plan.recruit.autoConfirm6)
+                    }
+                    .toggleStyle(.checkbox)
+                    if plan.recruit.autoConfirm6 {
+                        parameterHint("遇到「高级资深干员」时会自动确认招募。")
+                    }
                 }
-                listField("三星首选标签", prompt: "可留空", values: $plan.recruit.firstTags)
-                listField("保留并跳过", prompt: "例如 支援机械", values: $plan.recruit.preserveTags)
+                PlanFormSection("招募标签") {
+                    menuField("额外标签", selection: $plan.recruit.extraTagsMode) {
+                        ForEach(RecruitExtraTagsMode.allCases) { mode in Text(mode.title).tag(mode) }
+                    }
+                    listField("三星首选标签", prompt: "可留空", values: $plan.recruit.firstTags)
+                    listField("遇到这些标签时跳过", prompt: "例如 支援机械", values: $plan.recruit.preserveTags)
+                }
             }
         }
     }
 
     private var infrastParameters: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            PlanFormSection("基建安排") {
-                menuField("基建模式", selection: $plan.infrast.mode) {
-                    ForEach(InfrastMode.allCases) { mode in Text(mode.title).tag(mode) }
+        let config = plan.infrast
+        return VStack(alignment: .leading, spacing: 14) {
+            menuField("基建模式", selection: $plan.infrast.mode) {
+                ForEach([InfrastMode.fullShift, .queueRotation, .customSchedule]) { mode in
+                    Text(mode.title).tag(mode)
                 }
-                .help(plan.infrast.mode.detail)
-                if plan.infrast.mode == .collectOnly {
-                    parameterHint("收取产物，并处理无人机与会客室。")
+            }
+            .help(config.mode.detail)
+            if config.mode == .queueRotation { parameterHint(config.mode.detail) }
+            if config.mode == .customSchedule {
+                scheduleFields
+            } else if config.availableDrones.count > 1 {
+                menuField("无人机用途", selection: Binding(get: { config.effectiveDrones }, set: { plan.infrast.drones = $0 })) {
+                    ForEach(config.availableDrones) { usage in Text(usage.title).tag(usage) }
                 }
-                if plan.infrast.mode == .customSchedule {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("MAA 排班文件").font(.callout)
-                        HStack(spacing: 8) {
-                            TextField("排班 JSON 文件", text: $plan.infrast.customSchedulePath)
-                                .textFieldStyle(.roundedBorder)
-                                .accessibilityLabel("MAA 排班文件")
-                            ActionTextButton(title: "选择文件…", symbol: "folder", help: "选择 MAA 排班文件…") {
-                                chooseInfrastSchedule()
+            }
+            Divider()
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 18) {
+                    facilitySettings.frame(minWidth: facilityColumnWidth, maxWidth: facilityColumnMaxWidth, alignment: .leading)
+                    infrastPreferences.frame(minWidth: preferenceColumnWidth, maxWidth: .infinity, alignment: .leading)
+                }
+                VStack(alignment: .leading, spacing: 16) {
+                    facilitySettings
+                    infrastPreferences
+                }
+            }
+        }
+    }
+
+    @ScaledMetric(relativeTo: .body) private var facilityColumnWidth: CGFloat = 125
+    @ScaledMetric(relativeTo: .body) private var facilityColumnMaxWidth: CGFloat = 208
+    @ScaledMetric(relativeTo: .body) private var preferenceColumnWidth: CGFloat = 186
+
+    private var facilitySettings: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            InfrastFacilityList(config: $plan.infrast)
+            if plan.infrast.mode == .fullShift && plan.infrast.facilities.isEmpty {
+                parameterHint("请选择至少一个换班设施。", warning: true)
+            }
+        }
+    }
+
+    private var infrastPreferences: some View {
+        let config = plan.infrast
+        let facilities = config.effectiveFacilities
+        return VStack(alignment: .leading, spacing: 16) {
+            if config.mode != .queueRotation {
+                let hint = config.mode == .customSchedule
+                    ? "排班表挑选候补干员、编组或自动补位时，会参考这个心情值。"
+                    : "换班时，心情低于这个值的在岗干员会被换下来休息。"
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("换班心情").font(.subheadline.weight(.medium))
+                        Spacer(minLength: 4)
+                        Text(config.threshold, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+                    }
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                    Slider(value: moodThreshold, in: 0...1)
+                        .accessibilityLabel("换班心情")
+                        .accessibilityHint(hint)
+                        .accessibilityValue(config.threshold.formatted(.percent.precision(.fractionLength(0))))
+                        .accessibilityAdjustableAction { direction in
+                            switch direction {
+                            case .increment: moodThreshold.wrappedValue += 0.01
+                            case .decrement: moodThreshold.wrappedValue -= 0.01
+                            @unknown default: break
                             }
                         }
-                    }
-                    Stepper("方案序号：\(plan.infrast.customSchedulePlanIndex)", value: $plan.infrast.customSchedulePlanIndex, in: 0...99)
-                        .fixedSize(horizontal: true, vertical: false)
-                } else {
-                    menuField("无人机用途", selection: $plan.infrast.drones) {
-                        ForEach(DroneUsage.allCases) { usage in Text(usage.title).tag(usage) }
-                    }
+                }
+                .frame(maxWidth: FormWidth.quantityRow, alignment: .leading)
+                .help(hint)
+            }
+            if facilities.contains(.dorm) {
+                PlanFormSection("宿舍") {
+                    Toggle("空床位留给信赖未满的干员", isOn: $plan.infrast.dormTrust)
+                    Toggle("已进驻的干员不进宿舍", isOn: $plan.infrast.dormNotStationed)
                 }
             }
-            if plan.infrast.mode != .customSchedule {
-                PlanFormSection("处理设施") {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: 3), alignment: .leading, spacing: 10) {
-                        ForEach(InfrastFacility.allCases) { facility in
-                            Toggle(facility.title, isOn: facilityBinding(facility))
-                                .toggleStyle(.checkbox)
-                        }
-                    }
-                    .frame(maxWidth: FormWidth.list, alignment: .leading)
-                    if plan.infrast.facilities.isEmpty {
-                        parameterHint("至少选择一个处理设施。", warning: true)
-                    }
+            if facilities.contains(.reception) {
+                PlanFormSection("会客室") {
+                    Toggle("领取信息板信用", isOn: $plan.infrast.receptionMessageBoard)
+                    Toggle("进行线索交流", isOn: $plan.infrast.receptionClueExchange)
+                    Toggle("赠送线索", isOn: $plan.infrast.receptionSendClue)
                 }
             }
-            if plan.infrast.mode == .fullShift {
-                PlanFormSection("换班偏好") {
-                    Text("上岗最低心情：\(Int(plan.infrast.threshold * 100))%")
-                    Slider(value: $plan.infrast.threshold, in: 0...1, step: 0.05)
-                        .frame(maxWidth: FormWidth.quantityRow)
-                        .accessibilityLabel("上岗最低心情")
-                        .accessibilityValue("\(Int(plan.infrast.threshold * 100))%")
-                        .help("仅筛选本次换班的候选干员。")
-                    Toggle("宿舍空位补信赖未满干员", isOn: $plan.infrast.dormTrust)
-                    Toggle("已进驻干员不放入宿舍", isOn: $plan.infrast.dormNotStationed)
-                    Toggle("源石碎片自动补货", isOn: $plan.infrast.replenish)
-                    Toggle("训练完成后继续尝试专精", isOn: $plan.infrast.continueTraining)
+            if facilities.contains(.manufacturing) {
+                Toggle("源石碎片自动补货", isOn: $plan.infrast.replenish)
+            }
+            if facilities.contains(.training) {
+                Toggle("训练完成后继续专精", isOn: $plan.infrast.continueTraining)
+            }
+        }
+    }
+
+    private var moodThreshold: Binding<Double> {
+        Binding(get: { plan.infrast.threshold }, set: { value in
+            plan.infrast.threshold = min(100, max(0, (value * 100).rounded())) / 100
+        })
+    }
+
+    @ViewBuilder
+    private var scheduleFields: some View {
+        let path = plan.infrast.customSchedulePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        fieldRow("排班文件") {
+            if !path.isEmpty {
+                Text(URL(filePath: path, directoryHint: .notDirectory).lastPathComponent)
+                    .lineLimit(1).truncationMode(.middle).help(path)
+            }
+            ActionTextButton(title: path.isEmpty ? "选择文件…" : "更换…", symbol: "folder", help: "选择 MAA 排班文件") {
+                chooseInfrastSchedule()
+            }
+        }
+        if let catalog = schedule?.catalog {
+            let selected = plan.infrast.customSchedulePlanIndex
+            menuField("班次", selection: $plan.infrast.customSchedulePlanIndex) {
+                if catalog.name(at: selected) == nil { Text("请重选班次").tag(selected).disabled(true) }
+                ForEach(catalog.shifts.indices, id: \.self) { index in
+                    Text(catalog.shifts[index]).tag(index)
                 }
             }
-            PlanFormSection("会客室") {
-                Toggle("领取信息板信用", isOn: $plan.infrast.receptionMessageBoard)
-                Toggle("进行线索交流", isOn: $plan.infrast.receptionClueExchange)
-                Toggle("赠送线索", isOn: $plan.infrast.receptionSendClue)
+            if case .failure(let error) = Result(catching: { try catalog.validate(shiftAt: selected) }) {
+                parameterHint(error.localizedDescription, warning: true)
             }
+        } else if let message = schedule?.errorMessage {
+            HStack(spacing: 8) {
+                parameterHint(message, warning: true)
+                ActionTextButton(title: "重新读取", symbol: "arrow.clockwise", action: reloadSchedule)
+            }
+        } else if !path.isEmpty {
+            parameterHint("正在读取班次…")
         }
     }
 
     private var mallParameters: some View {
         VStack(alignment: .leading, spacing: 20) {
-            PlanFormSection("信用与购物") {
-                Toggle("访问好友领取信用", isOn: $plan.mall.visitFriends)
-                Toggle("购买商店物品", isOn: $plan.mall.shopping)
+            PlanFormSection("好友与商店") {
+                Toggle("访问好友基建", isOn: $plan.mall.visitFriends)
+                Toggle("信用购物", isOn: $plan.mall.shopping)
                 if plan.mall.shopping {
-                    listField("优先购买", prompt: "招聘许可、龙门币", values: $plan.mall.buyFirst)
-                    listField("不购买", prompt: "加急许可、家具零件", values: $plan.mall.blacklist)
-                    Toggle("信用溢出时忽略黑名单", isOn: $plan.mall.forceShoppingIfCreditFull)
-                    Toggle("只购买折扣物品", isOn: $plan.mall.onlyBuyDiscount)
-                    Toggle("保留 300 信用点", isOn: $plan.mall.reserveMaxCredit)
+                    Toggle("信用溢出时也买黑名单商品", isOn: $plan.mall.forceShoppingIfCreditFull)
+                    Toggle("只买打折商品", isOn: $plan.mall.onlyBuyDiscount)
+                    Toggle("信用不超过 300 时停止购买", isOn: $plan.mall.reserveMaxCredit)
+                    if plan.mall.onlyBuyDiscount || plan.mall.reserveMaxCredit {
+                        parameterHint("优先购买的商品不受折扣和剩余信用限制。")
+                    }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 175), spacing: 12, alignment: .top)], spacing: 12) {
+                        ShoppingItemList(title: "优先购买", values: $plan.mall.buyFirst)
+                        ShoppingItemList(title: "黑名单", values: $plan.mall.blacklist)
+                    }
                 }
             }
             PlanFormSection("信用作战") {
-                Toggle("借助战通关 OF-1", isOn: $plan.mall.creditFight)
+                Toggle("借助战打 OF-1", isOn: $plan.mall.creditFight)
                 if plan.mall.creditFight {
                     menuField("使用编队", selection: $plan.mall.formationIndex) {
                         Text("当前编队").tag(0)
                         ForEach(1...4, id: \.self) { Text("编队 \($0)").tag($0) }
                     }
-                    parameterHint("赚取次日信用，需要可用的助战与理智。")
+                    parameterHint("需先解锁 OF-1。通关后，第二天可多领信用。")
                 }
             }
         }
     }
 
     private var awardParameters: some View {
-        PlanFormSection("奖励范围") {
-            Toggle("日常与周常奖励", isOn: $plan.award.dailyWeekly)
-            Toggle("领取邮件", isOn: $plan.award.mail)
-            Toggle("免费单抽", isOn: $plan.award.freeRecruit)
-            Toggle("幸运墙 / 签到", isOn: $plan.award.orundum)
-            Toggle("限时采矿", isOn: $plan.award.mining)
-            Toggle("活动专属赠送", isOn: $plan.award.specialAccess)
+        PlanFormSection("要领取的奖励") {
+            Toggle("日常和周常任务奖励", isOn: $plan.award.dailyWeekly)
+            Toggle("邮件奖励", isOn: $plan.award.mail)
+            Toggle("限定寻访每日免费单抽", isOn: $plan.award.freeRecruit)
+            Toggle("幸运墙合成玉", isOn: $plan.award.orundum)
+            Toggle("限时采矿合成玉", isOn: $plan.award.mining)
+            Toggle("周年庆赠送的月卡奖励", isOn: $plan.award.specialAccess)
         }
     }
 
@@ -395,15 +483,6 @@ struct PlanTaskInspector: View {
         }
     }
 
-    private func facilityBinding(_ facility: InfrastFacility) -> Binding<Bool> {
-        Binding {
-            plan.infrast.facilities.contains(facility)
-        } set: { enabled in
-            if enabled, !plan.infrast.facilities.contains(facility) { plan.infrast.facilities.append(facility) }
-            if !enabled { plan.infrast.facilities.removeAll { $0 == facility } }
-        }
-    }
-
     private func chooseInfrastSchedule() {
         guard !model.isWorkflowRunning else { return }
         let panel = NSOpenPanel()
@@ -413,8 +492,15 @@ struct PlanTaskInspector: View {
         if !plan.infrast.customSchedulePath.isEmpty {
             panel.directoryURL = URL(filePath: plan.infrast.customSchedulePath).deletingLastPathComponent()
         }
-        if panel.runModal() == .OK, let url = panel.url, !model.isWorkflowRunning {
-            plan.infrast.customSchedulePath = url.path
+        let planID = plan.id
+        if panel.runModal() == .OK, let url = panel.url, !model.isWorkflowRunning,
+           plan.id == planID, plan.infrast.effectiveMode == .customSchedule {
+            if plan.infrast.customSchedulePath == url.path {
+                reloadSchedule()
+            } else {
+                plan.infrast.customSchedulePath = url.path
+                plan.infrast.customSchedulePlanIndex = 0
+            }
         }
     }
 
@@ -516,45 +602,26 @@ struct PlanTaskInspector: View {
 
     private var recommendedSummary: String {
         switch task {
-        case .fight: "使用自然理智，不指定作战次数；未指定恢复目标时跟随游戏当前或上次关卡。"
-        case .recruit: "执行 4 次，不使用加急许可；自动确认 3 / 4 / 5 星，保留支援机械。"
-        case .infrast: "全部设施完整换班，最低心情 30%；不使用无人机，处理会客室并继续训练。"
-        case .mall: "访问好友并购物；优先招聘许可、龙门币，避开加急许可、家具零件。信用溢出时继续购物。"
-        case .award: "领取已完成的日常与周常任务奖励。"
+        case .fight: plan.fight.weeklyAnnihilation.enabled
+            ? "先打剿灭，再打常规关卡。只用自然理智。"
+            : "沿用游戏当前或上次的关卡，只用自然理智。"
+        case .recruit: "最多招募 4 次。自动确认 3、4、5 星，保留支援机械，不用加急许可。"
+        case .infrast: "常规换班，换班心情 30%。不使用无人机，处理会客室并继续专精。"
+        case .mall: "访问好友，优先购买招聘许可和龙门币。信用将溢出时，也可购买平时跳过的加急许可和家具零件。"
+        case .award: "领取日常和周常任务奖励。"
         }
     }
 }
 
 extension FightConfiguration {
-    var regularFightBudgetSummary: String? {
-        guard enabled else { return nil }
-        var values = usesCustomSettings ? resourceLimits(includingZero: false) : []
-        if values.isEmpty {
-            values.append("自然理智")
-            if usesCustomSettings, let times { values.append("每账号最多 \(times) 次") }
-        } else if let times {
-            values.append("最多 \(times) 次")
-        }
-        if weeklyAnnihilation.enabled { values.insert("常规", at: 0) }
-        return values.joined(separator: " · ")
-    }
-
     var advancedOptionsSummary: String? {
         guard usesCustomSettings else { return nil }
-        var values = resourceLimits(includingZero: true)
-        if drGrandet { values.append("博朗台碎石") }
-        let fallback = fallbackStage.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !fallback.isEmpty { values.append("兜底 \(fallback)") }
-        return values.isEmpty ? nil : values.joined(separator: " · ")
-    }
-
-    private func resourceLimits(includingZero: Bool) -> [String] {
         var values: [String] = []
-        if let stone, stone != 0 || includingZero { values.append("源石最多 \(stone) 颗") }
-        if let medicine, medicine != 0 || includingZero { values.append("理智药最多 \(medicine) 瓶") }
-        if let medicineExpireDays { values.append("使用 \(medicineExpireDays) 天内到期药") }
-        if !values.isEmpty { values[0] = "每账号" + values[0] }
-        return values
+        if let medicineExpireDays { values.append("用 \(medicineExpireDays) 天内到期的理智药") }
+        if drGrandet, (stone ?? 0) > 0 { values.append("博朗台碎石") }
+        let fallback = fallbackStage.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !fallback.isEmpty { values.append("备用关卡 \(fallback)") }
+        return values.isEmpty ? nil : values.joined(separator: " · ")
     }
 }
 
