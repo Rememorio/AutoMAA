@@ -97,14 +97,9 @@ struct ActivityWorkspaceTests {
         let run = UUID()
         var entries = (0..<64).map { LogEntry(level: .info, message: "日志 \($0)", runID: run) }
         let navigation = ActivityNavigationRequest(sessionID: "example", entryID: entries[16].id)
-        let follows = Binding(get: { model.activityFollowsLatest }, set: { model.activityFollowsLatest = $0 })
-        func content() -> AnyView {
-            if live {
-                return AnyView(ActivityLiveLog(entries: entries, navigation: navigation, followsLatest: follows).environmentObject(model))
-            }
+        func content() -> HostedLog {
             let session = ActivitySession(id: navigation.sessionID, runID: run, entries: entries)
-            return AnyView(ActivityRecordDetail(session: session, title: "测试", section: .process, navigation: navigation,
-                                                followsLatest: follows).environmentObject(model))
+            return HostedLog(model: model, session: session, navigation: navigation, live: live)
         }
 
         _ = NSApplication.shared
@@ -163,6 +158,12 @@ struct ActivityWorkspaceTests {
         }
         model.activityFollowsLatest = true
         try await waitForSettledViewport("enabling follow settles on the last row") { distanceToEnd() <= 16 }
+        let initialHeight = document.bounds.height
+        entries[entries.count - 1].message += String(repeating: "\n新增诊断信息", count: 18)
+        host.rootView = content()
+        try await waitForSettledViewport("follow stays at the end when the existing last row grows") {
+            document.bounds.height > initialHeight + 100 && distanceToEnd() <= 16
+        }
 
         let observation = NotificationCenter.default.publisher(for: NSScrollView.didLiveScrollNotification, object: scroll)
             .sink { _ in userScrolls += 1 }
@@ -757,5 +758,25 @@ struct ActivityWorkspaceTests {
         )]
         model.configuration.plans[0].policy.hotUpdateBeforeRun = false
         return model
+    }
+}
+
+@MainActor
+private struct HostedLog: View {
+    @ObservedObject var model: AppModel
+    let session: ActivitySession
+    let navigation: ActivityNavigationRequest
+    let live: Bool
+
+    var body: some View {
+        Group {
+            if live {
+                ActivityLiveLog(entries: session.entries, navigation: navigation, followsLatest: $model.activityFollowsLatest)
+            } else {
+                ActivityRecordDetail(session: session, title: "测试", section: .process, navigation: navigation,
+                                     followsLatest: $model.activityFollowsLatest)
+            }
+        }
+        .environmentObject(model)
     }
 }

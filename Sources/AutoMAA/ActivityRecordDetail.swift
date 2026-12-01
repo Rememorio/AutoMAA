@@ -93,7 +93,6 @@ enum ActivityRecordPresentation {
 }
 
 struct ActivityRecordDetail: View {
-    @EnvironmentObject private var model: AppModel
     let session: ActivitySession
     let title: String
     let section: ActivityRecordSection
@@ -111,9 +110,7 @@ struct ActivityRecordDetail: View {
                 .padding(.horizontal, 16).padding(.vertical, 10)
             Divider()
             if section == .process {
-                let lastEntry = model.activityOnlyWarnings
-                    ? session.entries.last { $0.level == .warning || $0.level == .error } : session.entries.last
-                ActivityLogScrollView(lastEntryID: lastEntry?.id, navigation: logNavigation,
+                ActivityLogScrollView(navigation: logNavigation,
                                       followsLatest: $followsLatest, handledNavigationID: $handledNavigationID) {
                     contents
                 }
@@ -376,7 +373,7 @@ struct ActivityLiveLog: View {
                 ActivityEmptyState(title: entries.isEmpty ? "等待运行记录" : "暂无警告或错误",
                                    symbol: entries.isEmpty ? "clock" : "checkmark.circle")
             } else {
-                ActivityLogScrollView(lastEntryID: displayedEntries.last?.id, navigation: navigation,
+                ActivityLogScrollView(navigation: navigation,
                                       followsLatest: $followsLatest, handledNavigationID: $handledNavigationID) {
                     ActivityLogRows(entries: displayedEntries, highlightedEntryID: navigation?.entryID)
                         .padding(.trailing, 8)
@@ -388,66 +385,92 @@ struct ActivityLiveLog: View {
 }
 
 private struct ActivityLogScrollView<Content: View>: View {
-    let lastEntryID: UUID?
     let navigation: ActivityNavigationRequest?
     @Binding var followsLatest: Bool
     @Binding var handledNavigationID: UUID?
     @ViewBuilder var content: () -> Content
 
-    private enum Destination: Equatable {
-        case latest(UUID)
-        case entry(UUID, request: UUID)
-    }
-
-    private var destination: Destination? {
-        if followsLatest { return lastEntryID.map(Destination.latest) }
-        guard let navigation, let entryID = navigation.entryID, navigation.id != handledNavigationID else { return nil }
-        return .entry(entryID, request: navigation.id)
+    private var pendingNavigation: ActivityNavigationRequest? {
+        guard !followsLatest, let navigation, navigation.entryID != nil, navigation.id != handledNavigationID else { return nil }
+        return navigation
     }
 
     var body: some View {
-        let target = destination
+        let request = pendingNavigation
         ScrollViewReader { proxy in
             ScrollView {
                 content().background {
-                    LogUserScrollObserver(followsLatest: $followsLatest)
+                    LogScrollObserver(followsLatest: $followsLatest)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
-            .task(id: target) {
-                guard let target else { return }
+            .onChange(of: followsLatest, initial: true) { _, follows in
+                if follows { handledNavigationID = navigation?.id }
+            }
+            .task(id: request?.id) {
+                guard let request, let entryID = request.entryID else { return }
                 await Task.yield()
-                guard !Task.isCancelled else { return }
-                switch target {
-                case .latest(let id):
-                    guard followsLatest else { return }
-                    proxy.scrollTo(id, anchor: .bottom)
-                    handledNavigationID = navigation?.id
-                case let .entry(id, request):
-                    guard !followsLatest, handledNavigationID != request else { return }
-                    proxy.scrollTo(id, anchor: .center)
-                    handledNavigationID = request
-                }
+                guard !Task.isCancelled, !followsLatest, handledNavigationID != request.id else { return }
+                proxy.scrollTo(entryID, anchor: .center)
+                handledNavigationID = request.id
             }
         }
     }
 }
 
-private struct LogUserScrollObserver: NSViewRepresentable {
+private struct LogScrollObserver: NSViewRepresentable {
     @Binding var followsLatest: Bool
 
     func makeNSView(context: Context) -> Observer { Observer() }
-    func updateNSView(_ view: Observer, context: Context) { view.followsLatest = $followsLatest }
+    func updateNSView(_ view: Observer, context: Context) {
+        view.followsLatest = $followsLatest
+        view.updateObservation()
+        if followsLatest { view.scheduleFollow() }
+    }
 
     final class Observer: NSView {
         var followsLatest: Binding<Bool>?
+        private weak var scrollView: NSScrollView?
+        private weak var document: NSView?
+        private var followScheduled = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            updateObservation()
+            scheduleFollow()
+        }
+
+        func updateObservation() {
+            let scroll = window == nil ? nil : enclosingScrollView
+            guard scroll !== scrollView || scroll?.documentView !== document else { return }
+            scrollView = scroll
+            document = scroll?.documentView
             let center = NotificationCenter.default
             center.removeObserver(self, name: NSScrollView.didLiveScrollNotification, object: nil)
-            if window != nil, let scroll = enclosingScrollView {
-                center.addObserver(self, selector: #selector(userScrolled(_:)), name: NSScrollView.didLiveScrollNotification, object: scroll)
+            center.removeObserver(self, name: NSView.frameDidChangeNotification, object: nil)
+            guard let scroll, let document else { return }
+            center.addObserver(self, selector: #selector(userScrolled(_:)), name: NSScrollView.didLiveScrollNotification, object: scroll)
+            for view in [document, scroll.contentView] {
+                view.postsFrameChangedNotifications = true
+                center.addObserver(self, selector: #selector(layoutChanged(_:)), name: NSView.frameDidChangeNotification, object: view)
+            }
+        }
+
+        @objc private func layoutChanged(_ notification: Notification) { scheduleFollow() }
+
+        func scheduleFollow() {
+            guard followsLatest?.wrappedValue == true, scrollView != nil, !followScheduled else { return }
+            followScheduled = true
+            // Lazy rows can change the document height again after a scroll reveals them.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                followScheduled = false
+                guard followsLatest?.wrappedValue == true, let scrollView, let document else { return }
+                let visible = scrollView.documentVisibleRect
+                guard visible.height > 0, document.bounds.height > visible.height else { return }
+                let y = document.isFlipped ? document.bounds.maxY - 1 : document.bounds.minY
+                let end = CGRect(x: visible.midX, y: y, width: 1, height: 1)
+                if !visible.contains(end) { document.scrollToVisible(end) }
             }
         }
 
