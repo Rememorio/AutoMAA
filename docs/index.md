@@ -34,7 +34,7 @@ description: macOS 上的 MAA 工作流编排器。配置客户端、账号与�
   <section class="home-capabilities" aria-label="核心能力">
     <article>
       <h2>方案配一次，日常重复用</h2>
-      <p>客户端与账号只配置一次。收菜、完整日常、每周剿灭，各有自己的任务与参数。</p>
+      <p>客户端与账号只配置一次。轻量日常、完整日常和每周剿灭可以各用一套任务与参数。</p>
       <a href="./tasks/">配置任务与参数<span aria-hidden="true"> →</span></a>
     </article>
     <article>

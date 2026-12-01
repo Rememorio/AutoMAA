@@ -8,28 +8,28 @@
 | --- | --- |
 | [理智作战](./fight) | 跟随游戏关卡、固定刷取、剿灭与常规关卡恢复 |
 | [公开招募](./recruit) | 刷新标签、设置招募、保留需要确认的槽位 |
-| [基建](./infrast) | 仅收菜、完整换班或使用自定义排班 |
+| [基建](./infrast) | 队列轮换、常规换班或使用自定义排班 |
 | [信用与购物](./mall) | 访问好友、收取信用、按优先级购物 |
 | [领取奖励](./award) | 领取任务、邮件和活动奖励 |
 
-例如，轻量方案可安排“理智作战 → 公开招募 → 基建仅收菜 → 领取奖励”；完整方案则加入常规换班和信用购物。
+例如，轻量方案可安排“理智作战 → 公开招募 → 基建队列轮换 → 领取奖励”；完整方案则加入常规换班和信用购物。
 
 ## 推荐参数还是自定义参数
 
 选择任务后，在右侧任务标题旁选择“MAA 推荐参数”或“自定义参数”。推荐模式使用 AutoMAA 对齐 MAA 的设置；自定义模式使用保存的参数。反复切换不会丢失此前输入，任务停用后参数也会保留。
 
 <figure class="guide-screenshot">
-  <img class="theme-shot theme-shot-light" src="../assets/screenshots/task-settings-light.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="方案页：中列按执行顺序列出任务，右栏显示理智作战及其自定义参数" />
-  <img class="theme-shot theme-shot-dark" src="../assets/screenshots/task-settings-dark.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="深色方案页：中列按执行顺序列出任务，右栏显示理智作战及其自定义参数" />
-  <figcaption>v0.17.5 方案页。中列显示任务顺序、生效的配置和本轮状态，右栏显示所选任务的参数。</figcaption>
+  <img class="theme-shot theme-shot-light" src="../assets/screenshots/task-settings-light.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="方案页：中列按执行顺序列出任务，右栏显示基建模式与换班设置" />
+  <img class="theme-shot theme-shot-dark" src="../assets/screenshots/task-settings-dark.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="深色方案页：中列按执行顺序列出任务，右栏显示基建模式与换班设置" />
+  <figcaption>v0.17.7 方案页。中列显示任务顺序、生效的配置和本轮状态，右栏显示所选任务的参数。</figcaption>
 </figure>
 
-::: tip 只收基建产物
-选择“自定义参数”，基建模式使用“仅收菜”。切换到“MAA 推荐参数”会使用常规换班设置。
+::: tip 轻量日常的基建安排
+轻量日常按游戏内的预设队列换班。要改为由 MAA 搭配干员，可以选择“常规换班”。
 :::
 
 任务列表可直接拖动排序，右键菜单也提供上移、下移。每类任务在一个方案中保留一份配置。勾选行首复选框启用任务，取消勾选则停用。每项任务都有一行摘要，显示当前生效的配置。点击任务名可在右栏编辑参数，修改自动保存。任务有执行状态时，点击行尾图标会打开运行记录，显示本轮各账号执行该任务的结果。
 
-理智作战的设置会显示生效的消耗规则，源石额度按账号计算。兜底和消耗选项在“更多作战设置”中调整。执行账号、定时和重试策略在“执行安排…”中一起应用。
+在“理智作战”中可以直接设置关卡、次数，以及每个账号可用多少理智药和源石。执行账号、定时和重试策略在“执行安排…”中调整。
 
 任务按方案中的顺序执行，排序对该方案所有目标账号生效。成功步骤按方案保存本轮断点，多个方案不会互相跳过；详见[执行流程与续跑](../guide/workflow)。
