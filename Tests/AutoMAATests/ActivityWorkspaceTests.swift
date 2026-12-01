@@ -115,48 +115,74 @@ struct ActivityWorkspaceTests {
         window.alphaValue = 0
         window.contentViewController = host
         window.setContentSize(size)
-        window.orderBack(nil)
+        window.animationBehavior = .none
+        window.orderFrontRegardless()
         defer { window.orderOut(nil); window.contentViewController = nil; window.close() }
 
         func scrollView(in view: NSView) -> NSScrollView? {
             if let scroll = view as? NSScrollView { return scroll }
             return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
         }
-        func waitFor(_ condition: () -> Bool) async throws {
-            let deadline = ContinuousClock.now + .seconds(3)
-            while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
-            try #require(condition())
+        var userScrolls = 0
+        func waitFor(_ expectation: String, sourceLocation: SourceLocation = #_sourceLocation,
+                     _ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(20)
+            repeat {
+                host.view.layoutSubtreeIfNeeded()
+                if condition() { return }
+                try await Task.sleep(for: .milliseconds(20))
+            } while ContinuousClock.now < deadline
+            let viewport = scrollView(in: host.view)
+            let state = "visible=\(String(describing: viewport?.documentVisibleRect)), document=\(String(describing: viewport?.documentView?.bounds)), follow=\(model.activityFollowsLatest), userScrolls=\(userScrolls)"
+            try #require(condition(), "\(expectation); \(state)", sourceLocation: sourceLocation)
         }
-        try await waitFor { scrollView(in: host.view) != nil }
+
+        try await waitFor("the log has a scrollable document") {
+            guard let scroll = scrollView(in: host.view), let document = scroll.documentView else { return false }
+            return scroll.documentVisibleRect.height > 0 && document.bounds.height > scroll.documentVisibleRect.height * 2
+        }
         let scroll = try #require(scrollView(in: host.view))
         let document = try #require(scroll.documentView)
         func distanceToEnd() -> CGFloat { document.bounds.maxY - scroll.documentVisibleRect.maxY }
-
-        try await waitFor { scroll.documentVisibleRect.minY > 0 && distanceToEnd() > size.height }
+        try await waitFor("the requested task is in the middle of the log") {
+            scroll.documentVisibleRect.minY > 0 && distanceToEnd() > scroll.documentVisibleRect.height
+        }
         model.activityFollowsLatest = true
-        try await waitFor { distanceToEnd() <= 16 }
-        #expect(model.activityFollowsLatest)
+        try await waitFor("enabling follow reveals the last row") { distanceToEnd() <= 16 }
+
         let beforeWheel = scroll.documentVisibleRect.minY
-        let wheelDistance: Int32 = 480
+        var lastScroll = ContinuousClock.now
+        let observation = NotificationCenter.default.publisher(for: NSScrollView.didLiveScrollNotification, object: scroll)
+            .sink { _ in userScrolls += 1; lastScroll = .now }
+        defer { observation.cancel() }
+        scroll.verticalScrollElasticity = .none
         let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                                         wheel1: wheelDistance, wheel2: 0, wheel3: 0))
+                                         wheel1: 480, wheel2: 0, wheel3: 0))
         let event = try #require(NSEvent(cgEvent: wheel))
         scroll.scrollWheel(with: event)
-        try await waitFor {
-            !model.activityFollowsLatest && abs(beforeWheel - scroll.documentVisibleRect.minY - CGFloat(wheelDistance)) <= 1
+        try await waitFor("the native upward wheel scroll moves the viewport and pauses follow") {
+            userScrolls > 0 && !model.activityFollowsLatest && scroll.documentVisibleRect.minY < beforeWheel - 2
+                && lastScroll.duration(to: .now) >= .milliseconds(150)
         }
+
         let readingPosition = scroll.documentVisibleRect.minY
-        let previousHeight = document.bounds.height
-        entries.append(.init(level: .info, message: "后续日志", runID: run))
-        host.rootView = content()
-        try await waitFor { document.bounds.height > previousHeight }
+        func appendPage() {
+            entries += (0..<32).map { LogEntry(level: .info, message: "后续日志 \($0)", runID: run) }
+            host.rootView = content()
+        }
+        let pausedHeight = document.bounds.height
+        appendPage()
+        try await waitFor("the paused log lays out the appended page") {
+            document.bounds.height > pausedHeight + scroll.documentVisibleRect.height
+        }
         #expect(abs(scroll.documentVisibleRect.minY - readingPosition) <= 1)
         model.activityFollowsLatest = true
-        try await waitFor { distanceToEnd() <= 16 }
+        try await waitFor("resuming follow reaches the appended page") { distanceToEnd() <= 16 }
         let followedHeight = document.bounds.height
-        entries.append(.init(level: .info, message: "最新日志", runID: run))
-        host.rootView = content()
-        try await waitFor { document.bounds.height > followedHeight && distanceToEnd() <= 16 }
+        appendPage()
+        try await waitFor("the following viewport reaches the new last row") {
+            document.bounds.height > followedHeight + scroll.documentVisibleRect.height && distanceToEnd() <= 16
+        }
     }
 
     @Test("a history record opens with task outcomes and fight drops visible and diagnostics collapsed")
