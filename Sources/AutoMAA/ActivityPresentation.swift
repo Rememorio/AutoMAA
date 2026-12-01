@@ -39,9 +39,11 @@ struct ActivityTaskRecordEvidence {
     }
 
     private(set) var events: [WorkflowStep: Event] = [:]
+    private(set) var weeklyEvents: [WorkflowStep: Event] = [:]
     private(set) var startedAt: Date?
 
-    init(target: PlanTaskRecordTarget, sessions: [ActivitySession]) {
+    init(target: PlanTaskRecordTarget, sessions: [ActivitySession],
+         weeklyAttempts: [WorkflowStep: WeeklyAnnihilationEntry] = [:]) {
         guard let round = target.roundID else { return }
         for session in sessions where session.planID == target.planID && session.roundID == round {
             startedAt = min(startedAt ?? session.startedAt, session.startedAt)
@@ -51,6 +53,19 @@ struct ActivityTaskRecordEvidence {
                 let checkpoint = entry.isCarriedForwardFight || (entry.level == .info &&
                     entry.accountResultMessage == target.task.title + "本轮已处理，已跳过")
                 let candidate = Event(sessionID: session.id, entry: entry, isCheckpoint: checkpoint)
+                if !checkpoint, let weekly = weeklyAttempts[step],
+                   weekly.result.kind == .annihilation || weekly.result.reason == .navigationUnavailable
+                       || FightStagePolicy.isAnnihilation(weekly.result.stage ?? "") {
+                    let phases = entry.executedFightPhases ?? [entry.fightResult].compactMap { $0 }
+                    // The shared checkpoint is written before the phase or combined report. Both stores retain whole seconds.
+                    let updated = floor(weekly.updatedAt.timeIntervalSince1970)
+                    if weekly.clientID == client, weekly.accountID == account,
+                       floor(session.startedAt.timeIntervalSince1970) <= updated, updated <= floor(entry.timestamp.timeIntervalSince1970),
+                       phases.contains(weekly.result),
+                       weeklyEvents[step].map({ entry.timestamp < $0.entry.timestamp }) ?? true {
+                        weeklyEvents[step] = candidate
+                    }
+                }
                 // A resume can mention another attempt's completed work without executing it again.
                 if let prior = events[step] {
                     if checkpoint != prior.isCheckpoint {

@@ -29,12 +29,13 @@ struct ActivityTaskRecordDetail: View {
         let plan = model.configuration.plans.first { $0.id == target.planID }
         let round = model.executionState.currentRound(for: target.planID)
         let current = plan != nil && round?.id == target.roundID
-        let evidence = ActivityTaskRecordEvidence(target: target, sessions: sessions)
         let snapshot = current ? plan.map(taskStatuses) : nil
         let progress = current && snapshot?.isPreparingRound == false ? continuation : nil
         let accounts = progress != nil ? snapshot?.accounts(for: target.task) ?? [] : []
         let recovery = Dictionary((progress?.fightRecoveryItems ?? []).map { ($0.step, $0) }, uniquingKeysWith: { first, _ in first })
         let pending = Dictionary((progress?.pendingItems ?? []).map { ($0.step, $0) }, uniquingKeysWith: { first, _ in first })
+        let weekly = recovery.compactMapValues { $0.isWeeklyResult ? $0.weeklyAttempt : nil }
+        let evidence = ActivityTaskRecordEvidence(target: target, sessions: sessions, weeklyAttempts: weekly)
         let rows = recordRows(accounts: accounts, evidence: evidence, recovery: recovery, pending: pending)
         let date = current ? round?.startedAt ?? evidence.startedAt : evidence.startedAt
 
@@ -56,7 +57,6 @@ struct ActivityTaskRecordDetail: View {
                         accountRow(row).padding(.vertical, 8)
                         if row.step != rows.last?.step { Divider() }
                     }
-
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16).padding(.vertical, 8)
@@ -80,8 +80,10 @@ struct ActivityTaskRecordDetail: View {
         let step: WorkflowStep
         let account: PlanTaskStatusSnapshot.Account?
         let event: ActivityTaskRecordEvidence.Event?
+        var weeklyEvent: ActivityTaskRecordEvidence.Event?
         let recovery: FightRecoveryItem?
         let pending: PendingWorkflowItem?
+        var showsWeeklyIssue: Bool { recovery?.isWeeklyResult == true && recovery?.weeklyAttempt != nil }
         var order: Int {
             if let account, !account.expired || account.status == .running || recovery?.canConfirmWeeklyCompletion == true {
                 return account.displayOrder(recovery: recovery, pending: pending)
@@ -99,7 +101,8 @@ struct ActivityTaskRecordDetail: View {
             let event = evidence.events[step]
             if account.expired && account.status != .running && item?.canConfirmWeeklyCompletion != true && event == nil { return nil }
             included.insert(step)
-            return Row(step: step, account: account, event: event, recovery: item, pending: pending[step])
+            return Row(step: step, account: account, event: event, weeklyEvent: evidence.weeklyEvents[step],
+                       recovery: item, pending: pending[step])
         }
         for (step, event) in evidence.events.sorted(by: { $0.key.key < $1.key.key }) where !included.contains(step) {
             rows.append(Row(step: step, account: nil, event: event, recovery: nil, pending: nil))
@@ -116,7 +119,10 @@ struct ActivityTaskRecordDetail: View {
         let name = row.event.flatMap { ActivityRecordPresentation.accountName($0.entry, clients: model.configuration.clients) }
             ?? model.pendingWorkContext(row.step)
         let current = account?.expired == false || account?.status == .running
-        let status = current ? account?.label(recovery: row.recovery, pending: row.pending) : row.event?.archivedStatus
+        let weekly = row.showsWeeklyIssue && account?.status != .running
+        let status = current ? account?.label(recovery: row.recovery, pending: row.pending)
+            : weekly ? row.recovery?.title : row.event?.archivedStatus
+        let logEvent = weekly ? row.weeklyEvent : row.event
         return VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(name).font(.callout.weight(.medium))
@@ -124,7 +130,7 @@ struct ActivityTaskRecordDetail: View {
                 if let status {
                     Text(status).font(.caption).foregroundStyle(current ? account?.statusColor(recovery: row.recovery) ?? .secondary : .secondary)
                 }
-                if let event = row.event, event.canOpenLog(forCurrentResult: current) {
+                if let event = logEvent, event.canOpenLog(forCurrentResult: current) {
                     let logTitle = event.isCheckpoint ? "查看\(name)的跳过记录" : "查看\(name)这次运行的日志"
                     Button {
                         model.showActivityLog(sessionID: event.sessionID, entryID: event.entry.id)
@@ -135,7 +141,9 @@ struct ActivityTaskRecordDetail: View {
                 }
             }
             if account?.status != .running {
-                if current, row.event?.isCheckpoint == true {
+                if weekly && logEvent == nil {
+                    Text("本周剿灭进度由此账号的方案共享，本轮没有对应的剿灭日志。").font(.caption).foregroundStyle(.secondary)
+                } else if current, row.event?.isCheckpoint == true {
                     Text("仅保留了续跑时的跳过记录。").font(.caption).foregroundStyle(.secondary)
                 } else if current, row.event == nil, account?.status == .success {
                     Text("没有对应的执行日志。").font(.caption).foregroundStyle(.secondary)
@@ -155,6 +163,14 @@ struct ActivityTaskRecordDetail: View {
                 if current, let account, (row.recovery != nil || row.pending != nil), !account.settledPhases.isEmpty {
                     Text(account.settledPhases.map { ActivityResultLine($0).title }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary)
+                } else if weekly, let event = row.event, !event.isCheckpoint {
+                    let regular = (event.entry.executedFightPhases ?? [event.entry.fightResult].compactMap { $0 }).filter {
+                        $0.status == .completed && $0.times > 0 && $0.kind != .annihilation && !FightStagePolicy.isAnnihilation($0.stage ?? "")
+                    }
+                    if !regular.isEmpty {
+                        Text(regular.map { ActivityResultLine($0).title }.joined(separator: " · "))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
         }

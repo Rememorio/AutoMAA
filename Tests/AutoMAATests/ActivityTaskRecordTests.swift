@@ -62,4 +62,39 @@ struct ActivityTaskRecordTests {
         #expect(ActivityWorkspaceSelection.restored(.task(target), current: nil, history: ["a"]) == .session("a"))
         #expect(ActivityWorkspaceSelection.restored(.task(target), current: nil, history: []) == nil)
     }
+
+    @Test("a shared weekly issue links only to the matching annihilation phase of this round")
+    func weeklyEvidenceAcrossPlansAndAttempts() throws {
+        let client = ClientConfiguration(name: "测试", kind: .official, appPath: "/tmp/Fixture.app",
+            address: "127.0.0.1:61749", profileName: "fixture", bundleIdentifier: "org.example.fixture", accounts: [])
+        let step = WorkflowStep(planID: UUID(), clientID: client.id, accountID: UUID(), task: .fight)
+        let round = UUID(), firstRun = UUID()
+        let target = PlanTaskRecordTarget(planID: step.planID, roundID: round, task: .fight, focusedStep: step)
+        let weekly = FightResult(status: .unnecessary, stage: "Annihilation", reason: .navigationUnavailable, kind: .annihilation)
+        let regular = FightResult(status: .completed, stage: "1-7", times: 3, kind: .regular)
+        func entry(at time: Double, run: UUID, plan: UUID, phases: [FightResult]) -> LogEntry {
+            .init(timestamp: Date(timeIntervalSince1970: time), level: phases.isEmpty ? .info : .success,
+                  message: "作战", runID: run, phase: .runningTask, planID: plan, clientID: client.id,
+                  accountID: step.accountID, task: .fight, fightResult: phases.last, executedFightPhases: phases, roundID: round)
+        }
+        let begin = entry(at: 1, run: firstRun, plan: step.planID, phases: [])
+        let combined = entry(at: 10, run: firstRun, plan: step.planID, phases: [weekly, regular])
+        let laterRegular = entry(at: 20, run: UUID(), plan: step.planID, phases: [regular])
+        let otherPlan = entry(at: 30, run: UUID(), plan: UUID(), phases: [weekly])
+        let sessions = ActivityHistory.sessions(from: [begin, combined, laterRegular, otherPlan])
+        func evidence(updatedAt time: Double, in sessions: [ActivitySession]) throws -> ActivityTaskRecordEvidence {
+            var state = WeeklyAnnihilationState()
+            let date = Date(timeIntervalSince1970: time)
+            state.record(weekly, client: client, accountID: step.accountID, weekStart: GameWeek(client: client.kind, at: date).start,
+                         at: date)
+            let attempt = try #require(state.entry(clientID: client.id, accountID: step.accountID))
+            return ActivityTaskRecordEvidence(target: target, sessions: sessions, weeklyAttempts: [step: attempt])
+        }
+        let original = try evidence(updatedAt: 5, in: sessions)
+        #expect(original.weeklyEvents[step]?.entry.id == combined.id)
+        #expect(original.events[step]?.entry.id == laterRegular.id)
+        // The other plan later reports the same weekly issue. Neither local attempt produced that checkpoint.
+        #expect(try evidence(updatedAt: 30, in: sessions).weeklyEvents[step] == nil)
+        #expect(try evidence(updatedAt: 30, in: ActivityHistory.sessions(from: [laterRegular, otherPlan])).weeklyEvents[step] == nil)
+    }
 }
