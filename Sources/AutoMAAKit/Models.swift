@@ -296,7 +296,7 @@ public struct RecruitConfiguration: Codable, Equatable, Sendable {
     public var extraTagsMode = RecruitExtraTagsMode.standard
     public var preserveTags = ["支援机械"]
 
-    var effectiveTimes: Int { usesCustomSettings ? times : Self.recommendedTimes }
+    package var effectiveTimes: Int { usesCustomSettings ? times : Self.recommendedTimes }
 
     public init() {}
 
@@ -326,7 +326,7 @@ public struct InfrastConfiguration: Codable, Equatable, Sendable {
     public var customSchedulePath = ""
     public var customSchedulePlanIndex = 0
 
-    var effectiveMode: InfrastMode { usesCustomSettings ? mode : .fullShift }
+    package var effectiveMode: InfrastMode { usesCustomSettings ? mode : .fullShift }
 
     public init() {}
 
