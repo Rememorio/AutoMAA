@@ -94,7 +94,7 @@ struct PlanExecutionArrangement: View {
     }
 
     private var accountSection: some View {
-        PlanFormSection("执行账号 · \(targetAccountCount) 个") {
+        PlanFormSection("执行账号 · \(targetAccountCount) 个", spacing: 10) {
             Picker("账号范围", selection: $includesAllEnabledAccounts) {
                 Text("所有已启用账号").tag(true)
                 Text("指定账号").tag(false)
@@ -125,7 +125,7 @@ struct PlanExecutionArrangement: View {
     }
 
     private var scheduleSection: some View {
-        PlanFormSection("定时运行") {
+        PlanFormSection("定时运行", spacing: 10) {
             Toggle("启用定时运行", isOn: $schedule.enabled)
                 .help("AutoMAA 关闭后仍可定时运行。")
             if schedule.enabled {
@@ -177,7 +177,7 @@ struct PlanExecutionArrangement: View {
     }
 
     private var policySection: some View {
-        PlanFormSection("执行策略") {
+        PlanFormSection("执行策略", spacing: 10) {
             Toggle("运行前更新识别数据", isOn: $policy.hotUpdateBeforeRun)
             Stepper("单步失败重试 \(policy.maxRetries) 次", value: $policy.maxRetries, in: ExecutionPolicy.retryRange)
                 .fixedSize(horizontal: true, vertical: false)

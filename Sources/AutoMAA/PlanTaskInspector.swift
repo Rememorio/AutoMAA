@@ -3,6 +3,13 @@ import AutoMAAKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+private enum TaskFormSpacing {
+    static let checkbox: CGFloat = 6
+    static let field: CGFloat = 8
+    static let section: CGFloat = 16
+    static let horizontalInset: CGFloat = 24
+}
+
 struct PlanTaskInspector: View {
     @EnvironmentObject private var model: AppModel
     @Binding var plan: AutomationPlan
@@ -12,7 +19,9 @@ struct PlanTaskInspector: View {
     @State private var useCustomFightStage: Bool?
     @State private var fightStageEditor: FightStageEditorContext?
     @State private var showsMoreFightSettings = false
-    @ScaledMetric(relativeTo: .body) private var fieldLabelWidth: CGFloat = 70
+    @ScaledMetric(relativeTo: .body) private var standardLabelWidth: CGFloat = 70
+    @ScaledMetric(relativeTo: .body) private var fightLabelWidth: CGFloat = 104
+    private var fieldLabelWidth: CGFloat { task == .fight ? fightLabelWidth : standardLabelWidth }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -26,18 +35,19 @@ struct PlanTaskInspector: View {
                 Spacer(minLength: 8)
                 parameterMode.disabled(model.isWorkflowRunning)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, TaskFormSpacing.horizontalInset)
             .padding(.top, 14)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: TaskFormSpacing.section) {
                     if model.isWorkflowRunning {
                         Label("运行结束后可修改参数", systemImage: "lock")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     parameters
                 }
-                .padding(16)
+                .padding(.horizontal, TaskFormSpacing.horizontalInset)
+                .padding(.vertical, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .toggleStyle(.checkbox)
             }
@@ -86,7 +96,7 @@ struct PlanTaskInspector: View {
     }
 
     private var fightParameters: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: TaskFormSpacing.section) {
             PlanFormSection("常规作战") {
                 menuField("关卡策略", selection: fightStageStrategy) {
                     ForEach(FightStageStrategy.allCases) { strategy in
@@ -134,7 +144,7 @@ struct PlanTaskInspector: View {
             .disabled(model.isWorkflowRunning)
 
             DisclosureGroup(isExpanded: $showsMoreFightSettings) {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: TaskFormSpacing.field) {
                     fieldRow("备用关卡") {
                         TextField("可选，留空关闭", text: $plan.fight.fallbackStage)
                             .textFieldStyle(.roundedBorder)
@@ -153,7 +163,6 @@ struct PlanTaskInspector: View {
                         Toggle("博朗台碎石模式", isOn: $plan.fight.drGrandet)
                     }
                 }
-                .padding(.top, 8)
                 .disabled(model.isWorkflowRunning)
             } label: {
                 VStack(alignment: .leading, spacing: 4) {
@@ -168,7 +177,7 @@ struct PlanTaskInspector: View {
     }
 
     private var weeklyAnnihilation: some View {
-        PlanFormSection("每周剿灭") {
+        VStack(alignment: .leading, spacing: TaskFormSpacing.field) {
             Toggle("每周优先剿灭", isOn: $plan.fight.weeklyAnnihilation.enabled)
             if plan.fight.weeklyAnnihilation.enabled {
                 menuField("本周开始日", selection: $plan.fight.weeklyAnnihilation.startDay) {
@@ -180,7 +189,7 @@ struct PlanTaskInspector: View {
     }
 
     private var recruitParameters: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: TaskFormSpacing.section) {
             PlanFormSection("招募安排") {
                 Stepper("最多招募 \(plan.recruit.times) 次", value: $plan.recruit.times, in: 0...12)
                     .fixedSize(horizontal: true, vertical: false)
@@ -217,28 +226,32 @@ struct PlanTaskInspector: View {
 
     private var infrastParameters: some View {
         let config = plan.infrast
-        return VStack(alignment: .leading, spacing: 14) {
-            menuField("基建模式", selection: $plan.infrast.mode) {
-                ForEach([InfrastMode.fullShift, .queueRotation, .customSchedule]) { mode in
-                    Text(mode.title).tag(mode)
+        return VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: TaskFormSpacing.field) {
+                menuField("基建模式", selection: $plan.infrast.mode) {
+                    ForEach([InfrastMode.fullShift, .queueRotation, .customSchedule]) { mode in
+                        Text(mode.title).tag(mode)
+                    }
                 }
-            }
-            .help(config.mode.detail)
-            if config.mode == .queueRotation { parameterHint(config.mode.detail) }
-            if config.mode == .customSchedule {
-                scheduleFields
-            } else if config.availableDrones.count > 1 {
-                menuField("无人机用途", selection: Binding(get: { config.effectiveDrones }, set: { plan.infrast.drones = $0 })) {
-                    ForEach(config.availableDrones) { usage in Text(usage.title).tag(usage) }
+                .help(config.mode.detail)
+                if config.mode == .queueRotation { parameterHint(config.mode.detail) }
+                if config.mode == .customSchedule {
+                    scheduleFields
+                } else if config.availableDrones.count > 1 {
+                    menuField("无人机用途", selection: Binding(get: { config.effectiveDrones }, set: { plan.infrast.drones = $0 })) {
+                        ForEach(config.availableDrones) { usage in Text(usage.title).tag(usage) }
+                    }
                 }
             }
             Divider()
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 18) {
                     facilitySettings.frame(minWidth: facilityColumnWidth, maxWidth: facilityColumnMaxWidth, alignment: .leading)
-                    infrastPreferences.frame(minWidth: preferenceColumnWidth, maxWidth: .infinity, alignment: .leading)
+                    infrastPreferences
+                        .frame(minWidth: preferenceColumnWidth, maxWidth: FormWidth.quantityRow, alignment: .leading)
+                        .layoutPriority(1)
                 }
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: TaskFormSpacing.section) {
                     facilitySettings
                     infrastPreferences
                 }
@@ -262,7 +275,7 @@ struct PlanTaskInspector: View {
     private var infrastPreferences: some View {
         let config = plan.infrast
         let facilities = config.effectiveFacilities
-        return VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: TaskFormSpacing.section) {
             if config.mode != .queueRotation {
                 let hint = config.mode == .customSchedule
                     ? "排班表挑选候补干员、编组或自动补位时，会参考这个心情值。"
@@ -291,23 +304,27 @@ struct PlanTaskInspector: View {
                 .help(hint)
             }
             if facilities.contains(.dorm) {
-                PlanFormSection("宿舍") {
+                PlanFormSection("宿舍", spacing: TaskFormSpacing.checkbox) {
                     Toggle("空床位留给信赖未满的干员", isOn: $plan.infrast.dormTrust)
                     Toggle("已进驻的干员不进宿舍", isOn: $plan.infrast.dormNotStationed)
                 }
             }
             if facilities.contains(.reception) {
-                PlanFormSection("会客室") {
+                PlanFormSection("会客室", spacing: TaskFormSpacing.checkbox) {
                     Toggle("领取信息板信用", isOn: $plan.infrast.receptionMessageBoard)
                     Toggle("进行线索交流", isOn: $plan.infrast.receptionClueExchange)
                     Toggle("赠送线索", isOn: $plan.infrast.receptionSendClue)
                 }
             }
-            if facilities.contains(.manufacturing) {
-                Toggle("源石碎片自动补货", isOn: $plan.infrast.replenish)
-            }
-            if facilities.contains(.training) {
-                Toggle("训练完成后继续专精", isOn: $plan.infrast.continueTraining)
+            if facilities.contains(.manufacturing) || facilities.contains(.training) {
+                VStack(alignment: .leading, spacing: TaskFormSpacing.checkbox) {
+                    if facilities.contains(.manufacturing) {
+                        Toggle("源石碎片自动补货", isOn: $plan.infrast.replenish)
+                    }
+                    if facilities.contains(.training) {
+                        Toggle("训练完成后继续专精", isOn: $plan.infrast.continueTraining)
+                    }
+                }
             }
         }
     }
@@ -352,7 +369,7 @@ struct PlanTaskInspector: View {
     }
 
     private var mallParameters: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: TaskFormSpacing.section) {
             PlanFormSection("好友与商店") {
                 Toggle("访问好友基建", isOn: $plan.mall.visitFriends)
                 Toggle("信用购物", isOn: $plan.mall.shopping)
@@ -363,10 +380,11 @@ struct PlanTaskInspector: View {
                     if plan.mall.onlyBuyDiscount || plan.mall.reserveMaxCredit {
                         parameterHint("优先购买的商品不受折扣和剩余信用限制。")
                     }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 175), spacing: 12, alignment: .top)], spacing: 12) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 175), spacing: 12, alignment: .top)], spacing: TaskFormSpacing.field) {
                         ShoppingItemList(title: "优先购买", values: $plan.mall.buyFirst)
                         ShoppingItemList(title: "黑名单", values: $plan.mall.blacklist)
                     }
+                    .frame(maxWidth: 520, alignment: .leading)
                 }
             }
             PlanFormSection("信用作战") {
@@ -383,7 +401,7 @@ struct PlanTaskInspector: View {
     }
 
     private var awardParameters: some View {
-        PlanFormSection("要领取的奖励") {
+        VStack(alignment: .leading, spacing: TaskFormSpacing.checkbox) {
             Toggle("日常和周常任务奖励", isOn: $plan.award.dailyWeekly)
             Toggle("邮件奖励", isOn: $plan.award.mail)
             Toggle("限定寻访每日免费单抽", isOn: $plan.award.freeRecruit)
@@ -399,7 +417,7 @@ struct PlanTaskInspector: View {
             let targets = accountStageTargets
             if !targets.isEmpty {
                 DisclosureGroup("各账号的常规关卡") {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: TaskFormSpacing.field) {
                         ForEach(targets) { target in
                             HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 3) {
@@ -416,7 +434,6 @@ struct PlanTaskInspector: View {
                             }
                         }
                     }
-                    .padding(.top, 8)
                 }
             }
         }
@@ -535,7 +552,7 @@ struct PlanTaskInspector: View {
             HStack(spacing: 8) {
                 Toggle(title, isOn: isEnabled)
                     .toggleStyle(.checkbox)
-                Spacer(minLength: 4)
+                    .frame(width: fieldLabelWidth, alignment: .leading)
                 if value.wrappedValue != nil {
                     TextField(title, value: number, format: .number.grouping(.never))
                         .textFieldStyle(.roundedBorder)
@@ -551,7 +568,7 @@ struct PlanTaskInspector: View {
                         .accessibilityValue("\(number.wrappedValue) \(unit)")
                 }
             }
-            .frame(maxWidth: FormWidth.quantityRow, alignment: .leading)
+            .frame(maxWidth: FormWidth.quantityRow, minHeight: 24, alignment: .leading)
             if let current = value.wrappedValue,
                current < range.lowerBound || (field == .medicineExpireDays && current > range.upperBound) {
                 parameterHint(field == .medicineExpireDays
@@ -562,7 +579,7 @@ struct PlanTaskInspector: View {
     }
 
     private func listField(_ title: String, prompt: String, values: Binding<[String]>) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(title).font(.callout)
             DelimitedListField(title, prompt: prompt, values: values)
                 .frame(maxWidth: FormWidth.list, alignment: .leading)
@@ -627,15 +644,17 @@ extension FightConfiguration {
 
 struct PlanFormSection<Content: View>: View {
     let title: String
+    let spacing: CGFloat
     @ViewBuilder let content: Content
 
-    init(_ title: String, @ViewBuilder content: () -> Content) {
+    init(_ title: String, spacing: CGFloat = TaskFormSpacing.field, @ViewBuilder content: () -> Content) {
         self.title = title
+        self.spacing = spacing
         self.content = content()
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: spacing) {
             Text(title)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
