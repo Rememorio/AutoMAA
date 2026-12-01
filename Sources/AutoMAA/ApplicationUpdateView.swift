@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ApplicationUpdateView: View {
     static let windowID = "software-update"
+    static let checkCommandTitle = "检查更新…"
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismissWindow) private var dismissWindow
 

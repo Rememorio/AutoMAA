@@ -84,8 +84,8 @@ struct SettingsView: View {
             HStack {
                 Text("软件更新").font(.headline)
                 Spacer()
-                ActionTextButton(title: model.applicationUpdateEntryTitle, symbol: "arrow.down.circle") {
-                    model.openApplicationUpdate()
+                ActionTextButton(title: ApplicationUpdateView.checkCommandTitle, symbol: "arrow.down.circle") {
+                    model.checkForApplicationUpdateIfNeeded()
                     openWindow(id: ApplicationUpdateView.windowID)
                 }
             }

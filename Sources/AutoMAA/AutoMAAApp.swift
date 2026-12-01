@@ -90,8 +90,8 @@ private struct AutoMAACommands: Commands {
             Button("关于 AutoMAA") { showSettings(.about) }
         }
         CommandGroup(after: .appInfo) {
-            Button(model.applicationUpdateEntryTitle) {
-                model.openApplicationUpdate()
+            Button(ApplicationUpdateView.checkCommandTitle) {
+                model.checkForApplicationUpdateIfNeeded()
                 openWindow(id: ApplicationUpdateView.windowID)
                 NSApp.activate(ignoringOtherApps: true)
             }

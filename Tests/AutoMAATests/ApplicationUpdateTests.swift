@@ -142,13 +142,13 @@ struct ApplicationUpdateTests {
         fixture.model.selection = .clients
         fixture.model.showSettings(.environment)
         fixture.model.isApplicationUpdateWindowVisible = true
-        fixture.model.openApplicationUpdate()
+        fixture.model.checkForApplicationUpdateIfNeeded()
         try await waitUntil { !fixture.model.applicationUpdateState.isBusy }
         #expect(fixture.model.selection == .clients)
         #expect(fixture.model.settingsSection == .environment)
         #expect(await fixture.service.counts().checks == 1)
         #expect(fixture.model.feedback.notices.isEmpty)
-        fixture.model.openApplicationUpdate()
+        fixture.model.checkForApplicationUpdateIfNeeded()
         #expect(await fixture.service.counts().checks == 1)
     }
 
@@ -158,14 +158,14 @@ struct ApplicationUpdateTests {
         let fixture = try makeFixture(automaticallyDownloads: false)
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         fixture.model.isApplicationUpdateWindowVisible = true
-        fixture.model.openApplicationUpdate()
+        fixture.model.checkForApplicationUpdateIfNeeded()
         try await waitUntil { !fixture.model.applicationUpdateState.isBusy }
         await fixture.service.delay(downloads: true)
         fixture.model.downloadApplicationUpdate(fixture.service.release)
         try await waitUntil { fixture.model.applicationUpdateProgress != nil }
         fixture.model.isApplicationUpdateWindowVisible = false
         await Task.yield()
-        fixture.model.openApplicationUpdate()
+        fixture.model.checkForApplicationUpdateIfNeeded()
         #expect(fixture.model.applicationUpdateState.isBusy)
         #expect(await fixture.service.counts().checks == 1)
         #expect(await fixture.service.counts().prepares == 1)
@@ -179,20 +179,25 @@ struct ApplicationUpdateTests {
         #expect(fixture.model.applicationUpdateNotice?.contains("下载已取消") == true)
     }
 
-    @Test("reopening a failed update preserves the error until an explicit retry")
+    @Test("the check for updates command retries a failed check once")
     @MainActor
-    func reopeningPreservesFailure() async throws {
+    func checkCommandRetriesFailedCheck() async throws {
         let fixture = try makeFixture(automaticallyDownloads: false)
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         await fixture.service.checkResult(hasUpdate: false, fails: true)
         fixture.model.checkForApplicationUpdate()
         try await waitUntil { !fixture.model.applicationUpdateState.isBusy }
-        fixture.model.openApplicationUpdate()
-        if case .failed = fixture.model.applicationUpdateState {} else { Issue.record("错误应留在更新窗口") }
+        guard case .failed(_, .check) = fixture.model.applicationUpdateState else {
+            Issue.record("检查失败应提供重试")
+            return
+        }
         #expect(await fixture.service.counts().checks == 1)
-        fixture.model.checkForApplicationUpdate()
+        await fixture.service.checkResult(hasUpdate: false)
+        fixture.model.checkForApplicationUpdateIfNeeded()
+        fixture.model.checkForApplicationUpdateIfNeeded()
         try await waitUntil { !fixture.model.applicationUpdateState.isBusy }
         #expect(await fixture.service.counts().checks == 2)
+        if case .upToDate = fixture.model.applicationUpdateState {} else { Issue.record("重新检查后应显示最新结果") }
     }
 
     @Test("unattended update availability is discoverable from the workspace without changing settings")
@@ -517,6 +522,8 @@ struct ApplicationUpdateTests {
         let counts = await fixture.service.counts()
         await fixture.service.delay()
         await fixture.service.failDownload(false)
+        fixture.model.checkForApplicationUpdateIfNeeded()
+        if case .failed(_, .download) = fixture.model.applicationUpdateState {} else { Issue.record("应保留下载失败的原因和重试入口") }
         fixture.model.retryApplicationUpdate()
         try await waitUntil { !fixture.model.applicationUpdateState.isBusy }
         if case .ready = fixture.model.applicationUpdateState {} else { Issue.record("重新下载应准备好更新") }
@@ -552,6 +559,7 @@ struct ApplicationUpdateTests {
         if cancel {
             if case .idle = fixture.model.applicationUpdateState {} else { Issue.record("取消后未回到空闲状态") }
         } else {
+            fixture.model.checkForApplicationUpdateIfNeeded()
             if case .failed(_, .validateCache) = fixture.model.applicationUpdateState {} else { Issue.record("校验失败应提供本地重试") }
             await fixture.service.restore(fixture.service.prepared)
             fixture.model.retryApplicationUpdate()

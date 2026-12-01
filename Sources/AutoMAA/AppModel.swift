@@ -1327,6 +1327,13 @@ final class AppModel: ObservableObject {
         try? maaMaintenanceStore.save(.init(lastCoreUpdateAttempt: date))
     }
 
+    func checkForApplicationUpdateIfNeeded() {
+        switch applicationUpdateState {
+        case .idle, .upToDate, .failed(_, .check): checkForApplicationUpdate()
+        default: break
+        }
+    }
+
     func checkForApplicationUpdate() {
         guard !applicationUpdateState.isBusy else { return }
         applicationUpdateNotice = nil
@@ -1751,26 +1758,6 @@ final class AppModel: ObservableObject {
         maintenanceHistorySelection = nil
         settingsSection = section
         NotificationCenter.default.post(name: .autoMAAOpenSettings, object: nil)
-    }
-
-    var applicationUpdateEntryTitle: String {
-        switch applicationUpdateState {
-        case .idle, .upToDate: "检查更新…"
-        case .failed: "查看更新问题…"
-        case .restoring, .checking: "正在检查更新…"
-        case .available: "发现新版本…"
-        case .downloading: "查看下载进度…"
-        case .cancelling: "正在取消更新…"
-        case .ready: "更新已就绪…"
-        case .installing: "正在安装更新…"
-        }
-    }
-
-    func openApplicationUpdate() {
-        switch applicationUpdateState {
-        case .idle, .upToDate: checkForApplicationUpdate()
-        default: break
-        }
     }
 
     func reloadActivityHistory() {

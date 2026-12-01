@@ -130,7 +130,6 @@ private struct ApplicationFeedbackPresentation: ViewModifier {
                     switch action {
                     case let .activity(id): model.showActivity(runID: id)
                     case .applicationUpdate:
-                        model.openApplicationUpdate()
                         openWindow(id: ApplicationUpdateView.windowID)
                     }
                 }

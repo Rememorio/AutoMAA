@@ -89,8 +89,8 @@ struct SidebarView: View {
                 SidebarUtilityLabel(title: "帮助与公告…", symbol: "questionmark.circle")
             }
             .help("打开 AutoMAA 使用指南和公告")
-            footerButton(model.applicationUpdateEntryTitle, symbol: "arrow.down.circle") {
-                model.openApplicationUpdate()
+            footerButton(ApplicationUpdateView.checkCommandTitle, symbol: "arrow.down.circle") {
+                model.checkForApplicationUpdateIfNeeded()
                 openWindow(id: ApplicationUpdateView.windowID)
             }
             footerButton("查找日志…", symbol: "doc.text.magnifyingglass") {
