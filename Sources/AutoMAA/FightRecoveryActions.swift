@@ -9,61 +9,44 @@ struct FightRetryReview: Equatable {
 
 enum FightRecoveryDestination: Identifiable {
     case supplement(FightRetryReview)
-    case review(FightRecoveryItem)
+    case weeklyReward(FightRecoveryItem)
     case stage(FightStageEditorContext)
 
     var id: String {
         switch self {
         case let .supplement(request): "supplement/\(request.roundID)"
-        case let .review(item): "review/\(item.id)"
+        case let .weeklyReward(item): "weeklyReward/\(item.id)"
         case let .stage(context): "stage/\(context.id)"
         }
     }
 }
 
 extension FightRecoveryItem {
-    var reviewsWeekly: Bool {
-        result.reason == .navigationUnavailable || result.kind == .annihilation
-            || FightStagePolicy.isAnnihilation(result.stage ?? "")
-    }
-
-    var reviewTitle: String {
-        if reviewsWeekly { return "核实本周剿灭" }
-        return result.status == .failed ? "处理作战" : "核实作战结果"
-    }
-
     func usesAccountStageEditor(in fight: FightConfiguration?) -> Bool {
         result.reason == .missingRegularTarget && !(fight?.usesCustomSettings == true && fight?.stageStrategy == .fixed)
     }
 
-    func actionTitle(in fight: FightConfiguration?) -> String {
-        if result.reason == .missingRegularTarget {
-            return usesAccountStageEditor(in: fight) ? "设置常规目标" : "调整固定关卡"
-        }
-        return reviewTitle
-    }
-
     var fightSummary: String {
         let stage = result.stage.flatMap { $0.isEmpty || FightStagePolicy.isAnnihilation($0) ? nil : $0 }
-        let target = reviewsWeekly ? "本周剿灭" : stage ?? "常规作战"
-        guard result.status == .unconfirmed else { return result.reason?.recordedTitle ?? target }
-        let confirmed = retryBudget?.confirmed ?? result.times
-        let count = (result.unrecognizedSettlements ?? 0) > 0 ? "至少 \(confirmed)" : "\(confirmed)"
-        let cause = result.reason == .interruptedBattle ? "上次中断" : result.reason?.recordedTitle ?? "缺少结算证据"
-        return "\(target) · 已确认 \(count) 次，\(cause)"
+        let target = isWeeklyResult ? "本周剿灭" : stage ?? "常规作战"
+        let count = isWeeklyResult ? result.times : retryBudget?.confirmed ?? result.times
+        if count > 0 { return "\(target) · 已记录 \(count) 次" }
+        if result.reason == .missingRegularTarget { return "这次还没开战" }
+        return "\(target) · 没有结算记录"
     }
 
     var retryDecisionDetail: String {
         if hasUncertainAnnihilation {
-            return retryBudget == nil ? "重新尝试本周剿灭可能重复消耗理智。" : "将重新尝试本周剿灭及未完成的常规作战，可能重复消耗理智。"
+            return retryBudget == nil ? "上次剿灭可能已经结算，再打会消耗理智。" : "再次尝试本周剿灭和剩下的常规作战，可能重复消耗理智。"
         }
         if hasUncertainTarget {
-            return "上次作战关卡未确认，再次尝试可能进入其他关卡。"
+            return "没能记下上次进入的关卡，再试可能会进入其他关卡。"
         }
         if let budget = retryBudget, let remaining = budget.remaining, let safe = budget.safeRemaining {
-            return "确定可补 \(safe) 次。勾选后最多补 \(remaining) 次。"
+            if safe == 0 { return "剩下的 \(remaining) 次可能已经结算。继续后最多再打 \(remaining) 次。" }
+            return "有 \(safe) 次确定还没打，另外 \(remaining - safe) 次可能已经结算。继续后最多再打 \(remaining) 次。"
         }
-        return "上次结算或目标无法确认，再次尝试可能重复消耗理智。"
+        return "上次可能已经结算，再打会消耗理智。"
     }
 }
 
@@ -71,34 +54,44 @@ struct FightRecoveryRow: View {
     @EnvironmentObject private var model: AppModel
     let item: FightRecoveryItem
     let context: String
-
-    private var reviewAction: String? {
-        if item.result.reason == .missingRegularTarget {
-            let fight = model.configuration.plans.first { $0.id == item.step.planID }?.fight
-            return item.actionTitle(in: fight)
-        }
-        if model.canOpenFightStageSettings(for: item.step) { return "调整关卡设置" }
-        if item.canConfirmWeeklyCompletion || model.continuation(for: item.step.planID).resumableRoundID == nil {
-            return item.reviewTitle + "…"
-        }
-        return nil
-    }
+    var showsResumeGuidance = true
 
     var body: some View {
-        let action = reviewAction
-        HStack(spacing: 8) {
-            Text(item.fightSummary).font(.callout).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            if action != nil || item.canHandleRegularWithoutRetry {
-                ActionIconMenu(title: "作战操作 · \(context)") {
-                    if let action { Button(action) { model.reviewFight(item) } }
-                    if item.canHandleRegularWithoutRetry {
-                        Button("本轮不补") { model.handleRegularFightWithoutRetry(item) }
-                    }
+        let progress = model.continuation(for: item.step.planID)
+        let sameRound = item.roundID != nil && progress.resumableRoundID == item.roundID && item.belongsToCurrentDay
+        let canChooseStage = item.result.reason == .missingRegularTarget || model.canOpenFightStageSettings(for: item.step)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(item.fightSummary).font(.callout).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if canChooseStage {
+                    Button("选择关卡…") { model.reviewFight(item) }
+                        .buttonStyle(.link).disabled(model.isFightRecoveryBusy)
                 }
-                .disabled(model.isFightRecoveryBusy)
+                if item.canConfirmWeeklyCompletion { WeeklyRewardAction(item: item, context: context) }
+                if sameRound && item.canHandleRegularWithoutRetry {
+                    ActionIconMenu(title: "作战操作 · \(context)") {
+                        Button("这次跳过常规作战") { model.handleRegularFightWithoutRetry(item) }
+                    }.disabled(model.isFightRecoveryBusy)
+                }
+            }
+            if showsResumeGuidance, sameRound, !model.isFightRecoveryBusy, model.canRun(planID: item.step.planID),
+               let hint = progress.supplementGuidance {
+                Text(hint).font(.caption).foregroundStyle(.secondary)
             }
         }
+    }
+}
+
+struct WeeklyRewardAction: View {
+    @EnvironmentObject private var model: AppModel
+    let item: FightRecoveryItem
+    let context: String
+
+    var body: some View {
+        Button("标记本周已打满…") { model.reviewFight(item, weeklyReward: true) }
+            .buttonStyle(.link).disabled(model.isFightRecoveryBusy)
+            .help("查看如何确认\(context)的本周剿灭奖励")
     }
 }
 
@@ -118,24 +111,30 @@ struct FightRetrySelectionView: View {
     var body: some View {
         let progress = model.continuation(for: review.planID)
         let current = progress.resumableRoundID == review.roundID && progress.retryDecisionItems == review.items
+        let single = review.items.count == 1
+        let chosen = single ? Set(review.items.map(\.step)) : included
         VStack(alignment: .leading, spacing: 14) {
-            Text("补跑未完成").font(.headline).accessibilityAddTraits(.isHeader)
-            Text(current ? "勾选要再次尝试的作战。补跑只使用现有理智。" : "本轮作战已变化，请关闭后重新选择。")
+            Text(single ? "还要再打吗？" : "哪些账号要再打？").font(.headline).accessibilityAddTraits(.isHeader)
+            Text(current ? (single ? "再次作战只使用现有理智。" : "选择要再打的账号。只使用现有理智。") : "作战进度已变化，请关闭后重新选择。")
                 .font(.callout).foregroundStyle(.secondary)
             if current {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(review.items) { item in
                             VStack(alignment: .leading, spacing: 4) {
-                                Toggle(model.pendingWorkContext(item.step), isOn: Binding(
-                                    get: { included.contains(item.step) },
-                                    set: { if $0 { included.insert(item.step) } else { included.remove(item.step) } }))
-                                .toggleStyle(.checkbox)
+                                if single {
+                                    Text(model.pendingWorkContext(item.step)).font(.callout.weight(.medium))
+                                } else {
+                                    Toggle(model.pendingWorkContext(item.step), isOn: Binding(
+                                        get: { included.contains(item.step) },
+                                        set: { if $0 { included.insert(item.step) } else { included.remove(item.step) } }))
+                                    .toggleStyle(.checkbox)
+                                }
                                 Text(item.fightSummary).font(.callout)
                                 Text(item.retryDecisionDetail).font(.caption).foregroundStyle(.secondary)
                                 if item.canHandleRegularWithoutRetry {
-                                    ActionTextButton(title: "本轮不补", symbol: "forward.end",
-                                                     help: "本轮略过该账号的常规作战") {
+                                    ActionTextButton(title: "这次跳过常规作战", symbol: "forward.end",
+                                                     help: "这次略过该账号的常规作战") {
                                         included.remove(item.step)
                                         model.omitFromRetryReview(item, review: review)
                                     }
@@ -153,16 +152,13 @@ struct FightRetrySelectionView: View {
             HStack {
                 Spacer()
                 Button(current ? "取消" : "关闭") { dismiss() }.keyboardShortcut(.cancelAction)
-                if current {
-                    Button(included.isEmpty ? "只补确定未完成的" : "开始补跑") {
+                if current && (!chosen.isEmpty || !progress.needsChoiceToContinue) {
+                    Button(chosen.isEmpty ? "继续剩下的任务" : "继续作战") {
                         dismiss()
                         model.runPlan(review.planID, request: .resume(roundID: review.roundID),
-                                      decision: review, includedSteps: included)
+                                      decision: review, includedSteps: chosen)
                     }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(model.isFightRecoveryBusy || !model.canRun(planID: review.planID)
-                        || (included.isEmpty && progress.remainingCount == review.items.count
-                            && !review.items.contains(where: \.canRetrySafely)))
+                    .disabled(model.isFightRecoveryBusy || !model.canRun(planID: review.planID))
                 }
             }
         }
@@ -174,39 +170,29 @@ struct FightRetrySelectionView: View {
     }
 }
 
-struct FightRecoveryReview: View {
+struct WeeklyRewardConfirmation: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     let item: FightRecoveryItem
 
     var body: some View {
-        let current = model.continuation(for: item.step.planID).fightRecoveryItems.contains(item)
+        let current = model.continuation(for: item.step.planID).weeklyRewardItems.contains(item)
         VStack(alignment: .leading, spacing: 12) {
-            Text(item.reviewTitle).font(.headline).accessibilityAddTraits(.isHeader)
+            Text("本周剿灭奖励").font(.headline).accessibilityAddTraits(.isHeader)
             Text(model.pendingWorkContext(item.step)).font(.callout).foregroundStyle(.secondary)
             if current {
-                Text(item.fightSummary)
-                if item.canConfirmWeeklyCompletion {
-                    Button("我已确认本周剿灭奖励已满") { model.confirmWeeklyAnnihilation(item); dismiss() }
-                        .disabled(model.isFightRecoveryBusy)
-                    Text("此账号的所有参与方案将跳过本周剿灭。").font(.caption).foregroundStyle(.secondary)
-                }
-                if item.canHandleRegularWithoutRetry {
-                    Button("本轮不补常规作战") { model.handleRegularFightWithoutRetry(item); dismiss() }
-                        .disabled(model.isFightRecoveryBusy)
-                }
-                if item.requiresRetryDecision { Text(item.retryDecisionDetail).font(.callout) }
+                Text("在游戏的剿灭作战页面查看本周奖励进度。若已达到周上限，可在这里登记。")
+                Text("登记后，此账号的所有方案都会跳过本周剿灭。").font(.caption).foregroundStyle(.secondary)
             } else {
-                Text("这项作战的状态已变化。").font(.callout)
+                Text("本周剿灭的记录已变化。").font(.callout)
             }
             Divider()
             HStack {
                 Spacer()
                 Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
                 if current {
-                    Button("补打这项作战") { model.retryFight(item); dismiss() }
-                        .disabled(model.isFightRecoveryBusy || !model.canRun(planID: item.step.planID))
-                        .help("仅补打此账号的作战，只用现有理智")
+                    Button("标记本周已打满") { model.confirmWeeklyAnnihilation(item); dismiss() }
+                        .disabled(model.isFightRecoveryBusy)
                 }
             }
         }.padding(20).frame(width: 440)

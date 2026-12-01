@@ -62,13 +62,24 @@ struct ActivityHistoryRefreshTests {
         weekly = try store.load()
         model.reloadActivityHistory()
         #expect(model.activityEntries.isEmpty)
-        #expect(model.runTitle(for: plan.id) == "运行新一轮")
-        #expect(model.continuation(for: plan.id).newRoundTasks == 1)
+        #expect(model.continuation(for: plan.id).newRoundTasks == 2)
         let reviewedItem = try #require(model.continuation(for: plan.id).fightRecoveryItems.first)
         #expect(reviewedItem.canConfirmWeeklyCompletion)
+        #expect(reviewedItem.title == "上次没能进入剿灭")
+        #expect(model.continuation(for: plan.id).weeklyRewardItems == [reviewedItem])
+        model.reviewFight(reviewedItem, weeklyReward: true)
+        guard case let .weeklyReward(item) = model.fightRecoveryDestination else {
+            Issue.record("应打开此账号的周奖励确认表单")
+            return
+        }
+        #expect(item == reviewedItem)
+        #expect(!model.isWorkflowRunning)
+        model.fightRecoveryDestination = nil
         var lock: ProcessLock? = try ProcessLock(url: directories.lock)
         #expect(lock != nil)
         model.reloadActivityHistory()
+        model.reviewFight(reviewedItem, weeklyReward: true)
+        #expect(model.fightRecoveryDestination == nil)
         #expect(model.isWorkflowRunning)
         #expect(model.continuation(for: plan.id).fightRecoveryItems.map(\.step) == [step])
         model.confirmWeeklyAnnihilation(reviewedItem)
@@ -79,12 +90,11 @@ struct ActivityHistoryRefreshTests {
         #expect(!model.isWorkflowRunning)
         #expect(model.activeRunID == nil)
         #expect(model.continuation(for: plan.id).fightRecoveryItems.isEmpty)
+        model.reviewFight(reviewedItem, weeklyReward: true)
+        #expect(model.fightRecoveryDestination == nil)
         #expect(model.continuation(for: plan.id).pending == 2)
         #expect(try store.load().status(for: plan.fight.weeklyAnnihilation, client: client, accountID: account.id) == .completed)
 
-        model.retryFight(reviewedItem)
-        #expect(!model.isWorkflowRunning)
-        #expect(model.feedback.notice(for: .workspace, style: .toast)?.message.contains("请重新核实结果") == true)
     }
 
     @Test("reloads activity written by the background runner")
@@ -219,7 +229,6 @@ struct ActivityHistoryRefreshTests {
         plan.stepOrder = [.fight]
         model.configuration = AppConfiguration(cliPath: "/usr/bin/true", clients: [client], plans: [plan])
         let step = WorkflowStep(planID: plan.id, clientID: client.id, accountID: account.id, task: .fight)
-        #expect(model.runTitle(for: plan.id) == "运行新一轮")
         let first = LogEntry(level: .info, message: "正在执行理智作战", phase: .runningTask,
                              planID: plan.id, clientID: client.id, accountID: account.id, task: .fight)
         HistoryStore(directories: directories).append(first)
@@ -228,7 +237,7 @@ struct ActivityHistoryRefreshTests {
         state.record(FightResult(status: .unconfirmed), for: step.key)
         try ExecutionStateStore(directories: directories).save(state)
         model.reloadActivityHistory()
-        #expect(model.runTitle(for: plan.id, request: .resume(roundID: round.id)) == "补跑未完成")
+        #expect(model.continuation(for: plan.id).resumableRoundID == round.id)
         #expect(model.continuation(for: plan.id).fightRecoveryItems.map(\.step) == [step])
         let last = LogEntry(level: .warning, message: "结果待确认", phase: .runningTask,
                             planID: plan.id, clientID: client.id, accountID: account.id, task: .fight)
@@ -240,12 +249,11 @@ struct ActivityHistoryRefreshTests {
         state.record(FightResult(status: .failed), for: step.key)
         try ExecutionStateStore(directories: directories).save(state)
         model.reloadActivityHistory()
-        #expect(model.runTitle(for: plan.id, request: .resume(roundID: round.id)) == "补跑未完成")
+        #expect(model.continuation(for: plan.id).resumableRoundID == round.id)
         state.record(FightResult(status: .completed, times: 1), for: step.key)
         try ExecutionStateStore(directories: directories).save(state)
         model.reloadActivityHistory()
-        #expect(model.runTitle(for: plan.id, request: .resume(roundID: round.id)) == "本轮已完成")
-        #expect(model.runTitle(for: plan.id) == "运行新一轮")
+        #expect(model.continuation(for: plan.id).resumableRoundID == nil)
         #expect(model.continuation(for: plan.id).fightRecoveryItems.isEmpty)
     }
 

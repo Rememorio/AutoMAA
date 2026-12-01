@@ -79,7 +79,7 @@ struct PlanTaskInspector: View {
         }
         if task == .fight {
             weeklyAnnihilation.disabled(model.isWorkflowRunning)
-            fightAccountDetails
+            accountStageSettings
         }
     }
 
@@ -306,47 +306,42 @@ struct PlanTaskInspector: View {
     }
 
     @ViewBuilder
-    private var fightAccountDetails: some View {
-        if (plan.fight.weeklyAnnihilation.enabled || showsRecoveryStage), !fightStageMemoryRows.isEmpty {
-            DisclosureGroup("账号状态与常规目标") {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(fightStageMemoryRows) { row in
-                        VStack(alignment: .leading, spacing: 7) {
-                            Text(row.label).font(.callout.weight(.medium))
+    private var accountStageSettings: some View {
+        if showsRecoveryStage {
+            let targets = accountStageTargets
+            if !targets.isEmpty {
+                DisclosureGroup("各账号的常规关卡") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(targets) { target in
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(target.label).font(.callout.weight(.medium))
+                                    Text(target.stage ?? "未设置").font(.caption).foregroundStyle(.secondary)
+                                }
                                 .fixedSize(horizontal: false, vertical: true)
-                            if let status = row.weeklyStatus {
-                                Text(status.title)
-                                    .font(.caption)
-                                    .foregroundStyle(status == .unconfirmed ? Color.orange : .secondary)
-                            }
-                            if showsRecoveryStage {
-                                ActionTextButton(title: "常规目标  \(row.stage ?? "未设置")", symbol: "chevron.right",
-                                                 help: "设置\(row.label)的常规目标", symbolAfterTitle: true) {
-                                    fightStageEditor = .init(clientID: row.clientID, accountID: row.accountID,
-                                                             label: row.label, stage: row.stage)
+                                Spacer(minLength: 0)
+                                ActionTextButton(title: "设置关卡…", symbol: "pencil",
+                                                 help: "编辑\(target.label)的常规关卡") {
+                                    fightStageEditor = target
                                 }
                                 .disabled(model.isWorkflowRunning)
                             }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .padding(.top, 8)
                 }
-                .padding(.top, 10)
             }
         }
     }
 
-    private var fightStageMemoryRows: [FightStageMemoryRow] {
+    private var accountStageTargets: [FightStageEditorContext] {
         model.configuration.clients.filter(\.enabled).flatMap { client in
             client.accounts.filter(plan.includes).map { account in
-                FightStageMemoryRow(
+                FightStageEditorContext(
                     clientID: client.id,
                     accountID: account.id,
                     label: "\(client.displayName) / \(account.displayName)",
-                    stage: model.fightStageMemory.stage(clientID: client.id, accountID: account.id),
-                    weeklyStatus: plan.fight.weeklyAnnihilation.enabled
-                        ? model.weeklyAnnihilation.status(for: plan.fight.weeklyAnnihilation, client: client, accountID: account.id, at: model.currentDate)
-                        : nil
+                    stage: model.fightStageMemory.stage(clientID: client.id, accountID: account.id)
                 )
             }
         }
@@ -600,15 +595,6 @@ final class PlanOptionalParameterMemory {
     func remember(_ value: Int, planID: UUID, field: FightOptionalParameter) {
         values[planID, default: [:]][field] = value
     }
-}
-
-private struct FightStageMemoryRow: Identifiable {
-    let clientID: UUID
-    let accountID: UUID
-    let label: String
-    let stage: String?
-    let weeklyStatus: WeeklyAnnihilationStatus?
-    var id: String { "\(clientID.uuidString)-\(accountID.uuidString)" }
 }
 
 struct FightStageEditorContext: Identifiable {

@@ -8,8 +8,35 @@ struct ActivityPresentationTests {
     @Test("a historical fight reports its original uncertainty without prompting for a current action")
     func recordedFightReason() {
         let result = FightResult(status: .unconfirmed, stage: "1-7", reason: .interruptedBattle)
-        #expect(ActivityResultLine(result).title == "作战结果未确认（目标：1-7） · 作战中断")
+        #expect(ActivityResultLine(result) == .init(title: "作战流程中断", note: "目标 1-7"))
         #expect(result.description.contains("作战中断，未能确认最终结果"))
+    }
+
+    @Test("interruption wording follows observed play and only attributes a missing last settlement to an outstanding batch")
+    func recordedInterruptionScope() {
+        var result = FightResult(status: .unconfirmed, stage: "1-7", times: 6, reason: .interruptedBattle,
+                                 kind: .regular, failurePhase: .battleOrSettlement)
+        result.interruptedBatchSize = 1
+        var line = ActivityResultLine(result)
+        #expect(line.title == "常规作战中断")
+        #expect(line.note?.contains("已确认 6 次 · 最后一次结算未确认") == true)
+        result = .init(status: .unconfirmed, stage: "Annihilation", reason: .interruptedBattle,
+                       kind: .annihilation, failurePhase: .navigation)
+        line = ActivityResultLine(result)
+        #expect(line.title == "选关中断")
+        #expect(line.note == "目标 剿灭 · 选关阶段")
+        result = .init(status: .unconfirmed, stage: "地图", times: 1, reason: .interruptedBattle, kind: .annihilation)
+        #expect(ActivityResultLine(result).title == "剿灭作战中断")
+        let earlier = LogEntry(level: .warning, message: "账号：保留待确认作战，继续其他任务；请在活动记录的当前待办中处理",
+                               phase: .runningTask, task: .fight)
+        #expect(earlier.exceptionLine == .init(title: "本次跳过作战，上次结果未确认"))
+        #expect(LogEntry(level: .warning, message: "结果待核实").exceptionLine.title == "结果未确认")
+        #expect(LogEntry(level: .warning, message: "等待确认页面").exceptionLine.title == "等待确认页面")
+        let legacy = LogEntry(level: .warning, message: "理智作战：剿灭已完成；常规失败 · " + FightStopReason.stageUnavailable.title,
+                              task: .fight, fightResult: .init(status: .failed))
+        #expect(legacy.exceptionLine.title == "理智作战：剿灭已完成；常规失败 · 无法进入目标关卡")
+        #expect(legacy.message.contains("请检查"))
+        #expect(ActivityOutcome.awaitingReview.title == "有提醒")
     }
 
     @Test("timeline context follows visible rows and distinct identities even when display names match")
@@ -121,7 +148,7 @@ struct ActivityPresentationTests {
 
         let notices = session([.init(level: .warning, message: "重试提醒"), complete])
         #expect(notices.outcome == .completed)
-        #expect(ActivityRecordPresentation.summary(notices) == "本轮已处理 1/1 项")
+        #expect(ActivityRecordPresentation.summary(notices) == "已完成 · 1/1 项已处理")
         #expect(ActivityResultSummary(session: notices).notices.count == 1)
 
         let cases: [(LogEntry, ActivityOutcome)] = [
@@ -140,6 +167,11 @@ struct ActivityPresentationTests {
                    runSummary: .init(completedSteps: 1, failedSteps: 0, unexecutedSteps: 0, totalSteps: 1,
                                      pendingWeeklyAnnihilation: 1)), .weeklyPending)
         ]
+        let weekly = session([.init(level: .success, message: "本周剿灭待补打", phase: .completed,
+            runSummary: .init(completedSteps: 1, failedSteps: 0, unexecutedSteps: 0, totalSteps: 1,
+                              pendingWeeklyAnnihilation: 1))])
+        #expect(ActivityRecordPresentation.listSummary(weekly) == "1/1 项 · 本周剿灭未完成")
+        #expect(ActivityRecordPresentation.summary(weekly).contains("1 个账号本周剿灭未完成"))
         for (entry, outcome) in cases { #expect(session([entry]).outcome == outcome) }
     }
 
@@ -311,9 +343,10 @@ struct ActivityPresentationTests {
         let run = session([fight, success, result])
         let rendered = ActivityResultSummary(session: run)
         #expect(rendered.exceptions.map(\.id) == [fight.id])
-        #expect(rendered.accounts.flatMap(\.completedTasks).map(\.id) == [success.id])
-        #expect(ActivityRecordPresentation.summary(run).isEmpty)
-        #expect(ActivityRecordPresentation.summary(session([result])).contains("1 项待核实"))
+        #expect(rendered.accounts.flatMap(\.handledTasks).map(\.id) == [success.id])
+        #expect(ActivityRecordPresentation.summary(run) == "部分完成 · 1/2 项已处理")
+        #expect(ActivityRecordPresentation.summary(session([result])).contains("1 项结果未确认"))
+        #expect(ActivityRecordPresentation.listSummary(run) == "1/2 项 · 1 项结果未确认")
     }
 
     @Test("account results show each executed stage and its drops exactly once, including mixed outcomes")
@@ -337,7 +370,8 @@ struct ActivityPresentationTests {
         event.fightResult = interrupted
         event.executedFightPhases = [weekly, interrupted]
         #expect(event.handledFightLines == [rows[0]])
-        #expect(event.exceptionLine.title.contains("未确认"))
+        #expect(event.exceptionLine.title == "常规作战中断")
+        #expect(event.exceptionLine.note == "1-7 · 已确认 1 次")
         #expect(event.exceptionLine.drops == "已识别掉落：龙门币 × 12")
         let account = try #require(event.accountID)
         let otherAccount = UUID()
@@ -346,7 +380,7 @@ struct ActivityPresentationTests {
         let summary = ActivityResultSummary(session: session([award, other, event, event]))
         #expect(summary.exceptions.map(\.id) == [event.id])
         #expect(summary.accounts.compactMap(\.fight).flatMap(\.handledFightLines) == [rows[0]])
-        #expect(summary.accounts.map { $0.completedTasks.map(\.id) } == [[award.id], [other.id]])
+        #expect(summary.accounts.map { $0.handledTasks.map(\.id) } == [[award.id], [other.id]])
     }
 
     @Test("skipped and manually handled tasks have no inherited harvest, and old combined records keep their wording")
@@ -363,7 +397,7 @@ struct ActivityPresentationTests {
         #expect(event.handledFightLines.map(\.title) == ["本轮作战已处理，本次未执行"])
         event.carriedForwardFight = true
         #expect(event.handledFightLines.isEmpty)
-        #expect(event.exceptionLine == .init(title: "上次作战待核实，本次跳过"))
+        #expect(event.exceptionLine == .init(title: "本次跳过作战，上次结果未确认"))
 
         event.carriedForwardFight = nil
         event.executedFightPhases = nil
@@ -371,6 +405,38 @@ struct ActivityPresentationTests {
         let restored = try JSONDecoder().decode(LogEntry.self, from: JSONEncoder().encode(event))
         #expect(restored.executedFightPhases == nil)
         #expect(restored.handledFightLines.map(\.title) == [event.message])
+    }
+
+    @Test("account problems precede successful accounts and notices retain their scope")
+    func accountResultSections() {
+        let healthy = UUID(), affected = UUID()
+        let done = LogEntry(level: .success, message: "领取奖励已完成", accountID: healthy, task: .award)
+        let skipped = LogEntry(level: .info, message: "无需作战", accountID: affected, task: .fight,
+                               fightResult: .init(status: .unnecessary))
+        let notice = LogEntry(level: .warning, message: "账号提醒", accountID: affected)
+        let warning = LogEntry(level: .warning, message: "客户端提醒", clientID: UUID())
+        let summary = ActivityResultSummary(session: session([done, skipped, notice, warning]))
+        #expect(summary.accountsInDisplayOrder.map(\.id.account) == [affected, healthy])
+        #expect(summary.accountsInDisplayOrder.map(\.handledLabel) == ["1 项已处理", "1 项已完成"])
+        #expect(summary.eventsByAccount[.init(client: nil, account: affected)]?.map(\.id) == [notice.id])
+        #expect(summary.generalEvents.map(\.id) == [warning.id])
+    }
+
+    @Test("historical evidence distinguishes a target from confirmed settlements and remains searchable")
+    func historyFightFacts() {
+        let result = FightResult(status: .unconfirmed, stage: "1-7", times: 2, reason: .commandFailed, kind: .regular,
+                                 unrecognizedSettlements: 1, failurePhase: .battleOrSettlement)
+        let entry = LogEntry(level: .warning, message: "阶段结束", task: .fight, fightResult: result)
+        #expect(entry.exceptionLine.note == "1-7 · 至少已确认 2 次 · 作战或结算阶段 · MAA 执行失败，具体原因未确认")
+        let run = session([entry])
+        #expect(ActivitySearch.matches(run, query: "1-7", title: "日常", context: { _ in nil }))
+        var progress = entry
+        progress.fightResult = nil
+        progress.executedFightPhases = [result]
+        #expect(ActivitySearch.matches(session([progress]), query: "1-7", title: "日常", context: { _ in nil }))
+        progress.executedFightPhases = nil
+        progress.fightResult = .init(status: .failed)
+        #expect(progress.exceptionLine == .init(title: "阶段结束"))
     }
 
     @Test("a settled phase remains visible when cancellation precedes the final report and is shown only once")

@@ -12,11 +12,8 @@ struct DashboardPlanStatus: Equatable {
         if runState == .running {
             return .init(title: "正在运行", tone: .active, destination: .activity)
         }
-        if progress.unconfirmed > 0 {
-            return .init(title: "\(progress.unconfirmed) 项结果待确认", tone: .attention, destination: .activity)
-        }
         if !progress.fightRecoveryItems.isEmpty {
-            return .init(title: "作战需要处理", tone: .attention, destination: .activity)
+            return .init(title: recoveryTitle(progress.fightRecoveryItems), tone: .attention, destination: .activity)
         }
         if progress.hasStarted, progress.pending > 0 {
             return .init(title: "还有 \(progress.pending) 项未完成", destination: .activity)
@@ -38,5 +35,10 @@ struct DashboardPlanStatus: Equatable {
             }
             return .init(title: "尚未运行")
         }
+    }
+
+    static func recoveryTitle(_ items: [FightRecoveryItem]) -> String {
+        if items.count == 1 { return items[0].title }
+        return "\(items.count) 个账号的作战没有完成"
     }
 }

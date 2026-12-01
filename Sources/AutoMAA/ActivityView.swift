@@ -4,10 +4,12 @@ import SwiftUI
 
 enum ActivityWorkspaceSelection: Hashable {
     case plan(UUID)
+    case task(PlanTaskRecordTarget)
     case backgroundRun
     case session(String)
 
-    static func restored(_ selected: Self?, current: Self?, history: [String]) -> Self? {
+    static func restored(_ selected: Self?, current: Self?, history: [String], visibleTask: PlanTaskRecordTarget? = nil) -> Self? {
+        if case let .task(target) = selected, target == visibleTask { return selected }
         if case let .session(id) = selected, history.contains(id) { return selected }
         return current ?? history.first.map(Self.session)
     }
@@ -17,7 +19,7 @@ struct ActivityView: View {
     @EnvironmentObject private var model: AppModel
     @State private var showingClearConfirmation = false
     @State private var expandedGroups: Set<String> = []
-    @State private var recordSection = ActivityRecordSection.results
+    @State private var logNavigation: ActivityNavigationRequest?
 
     private var sessions: [ActivitySession] {
         ActivityHistory.sessions(from: model.activityEntries).filter { !$0.isStandaloneMaintenance }
@@ -51,13 +53,18 @@ struct ActivityView: View {
         !model.activitySearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.activityFilter != .all
     }
 
+    private var selectedTask: PlanTaskRecordTarget? {
+        guard !hasActiveFilters, case let .task(target) = model.activitySelection else { return nil }
+        return target
+    }
+
     var body: some View {
         let groups = displayedGroups
         let visibleIDs = groups.flatMap { $0.sessions.map(\.id) }
         let current = currentPlan.map { ActivityWorkspaceSelection.plan($0.id) }
             ?? (showsBackgroundRun ? .backgroundRun : nil)
         let restored = ActivityWorkspaceSelection.restored(model.activitySelection, current: current,
-                                                           history: visibleIDs)
+                                                           history: visibleIDs, visibleTask: selectedTask)
         return WorkspaceColumns {
             recordList(groups: groups)
         } detail: {
@@ -81,6 +88,13 @@ struct ActivityView: View {
             }
         }
         .onChange(of: groups.map(\.latest.id)) { _, _ in expandGroup(containing: model.activitySelection) }
+        .onChange(of: model.activitySelection) { _, selected in
+            guard let request = logNavigation else { return }
+            if selected == .session(request.sessionID) { return }
+            if selected == current, let runID = model.activeRunID,
+               sessions.contains(where: { $0.id == request.sessionID && $0.runID == runID }) { return }
+            logNavigation = nil
+        }
     }
 
     private func recordList(groups: [ActivityHistoryGroup]) -> some View {
@@ -110,6 +124,18 @@ struct ActivityView: View {
 
             ScrollViewReader { proxy in
                 List(selection: $model.activitySelection) {
+                    if let target = selectedTask {
+                        Section("任务记录") {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(target.task.title).font(.callout.weight(.medium))
+                                Text(model.configuration.plans.first { $0.id == target.planID }?.displayName ?? "已移除的方案")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            .padding(.vertical, 5)
+                            .tag(ActivityWorkspaceSelection.task(target))
+                            .id(ActivityWorkspaceSelection.task(target))
+                        }
+                    }
                     if let currentPlan {
                         Section("当前") {
                             planRow(currentPlan)
@@ -176,8 +202,8 @@ struct ActivityView: View {
         let sections = ActivityRecordSection.allCases
         return WorkspaceToolbarModes(options: sections.map {
             .init(title: $0.title, symbol: $0.symbol, help: $0.help)
-        }, selectedIndex: sections.firstIndex(of: recordSection) ?? 0) { index in
-            recordSection = sections[index]
+        }, selectedIndex: sections.firstIndex(of: model.activityRecordSection) ?? 0) { index in
+            model.activityRecordSection = sections[index]
         }
     }
 
@@ -264,15 +290,19 @@ struct ActivityView: View {
     @ViewBuilder
     private var selectedDetail: some View {
         switch model.activitySelection {
+        case let .task(target):
+            ActivityTaskRecordDetail(target: target, sessions: sessions)
+                .id(target)
         case let .plan(planID):
             if let currentPlan, currentPlan.id == planID {
-                ActivityCurrentRunView(title: currentPlan.displayName)
+                ActivityCurrentRunView(title: currentPlan.displayName, navigation: logNavigation)
             }
         case .backgroundRun:
-            if showsBackgroundRun { ActivityCurrentRunView() }
+            if showsBackgroundRun { ActivityCurrentRunView(navigation: logNavigation) }
         case let .session(id):
             if let session = sessions.first(where: { $0.id == id }) {
-                ActivityRecordDetail(session: session, title: title(for: session), section: recordSection)
+                ActivityRecordDetail(session: session, title: title(for: session), section: model.activityRecordSection,
+                                     navigation: logNavigation)
                     .id(session.id)
             } else {
                 ActivityEmptyState(title: "该记录已被清除", symbol: "clock.arrow.circlepath", detail: "从左侧选择其他记录。")
@@ -291,19 +321,23 @@ struct ActivityView: View {
     }
 
     private func navigateToRequestedRun(using proxy: ScrollViewProxy) async {
-        guard let request = model.activityNavigationRequest,
-              let session = sessions.first(where: { $0.runID == request.runID }) else { return }
+        guard let request = model.activityNavigationRequest else { return }
+        guard let session = sessions.first(where: { $0.id == request.sessionID }) else {
+            model.finishActivityNavigation(request)
+            return
+        }
         let target: ActivityWorkspaceSelection
-        if model.isWorkflowRunning, model.activeRunID == request.runID {
+        if let runID = session.runID, model.isWorkflowRunning, model.activeRunID == runID {
             target = currentPlan.map { .plan($0.id) } ?? .backgroundRun
         } else {
             target = .session(session.id)
         }
         expandGroup(containing: target)
         model.activitySelection = target
+        logNavigation = request.entryID == nil ? nil : request
         await Task.yield()
         guard !Task.isCancelled, model.activityNavigationRequest == request else { return }
-        proxy.scrollTo(target, anchor: .center)
+        if model.activitySelection == target { proxy.scrollTo(target, anchor: .center) }
         model.finishActivityNavigation(request)
     }
 

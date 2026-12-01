@@ -7,8 +7,9 @@ struct WorkspaceRunControlState {
     let presentation: Presentation
     let canStart: Bool
     let startHelp: String
-    let canRestart: Bool
-    let restartHelp: String
+    let resumeTarget: PlanResumeTarget?
+    var canResume: Bool { resumeTarget != nil }
+    let resumeHelp: String
     let canStop: Bool
     let stopHelp: String
 
@@ -36,17 +37,22 @@ struct WorkspaceRunControlState {
             presentation = hasGameWorkflow ? .stop : .hidden
             canStart = false
             startHelp = "选择方案后运行"
-            canRestart = false
-            restartHelp = "选择方案后重新开始一轮"
+            resumeTarget = nil
+            resumeHelp = "选择方案后可继续上次运行"
             return
         }
         presentation = .plan
-        canStart = model.commandRunRequest != nil
-        canRestart = model.restartableRoundID != nil
-        restartHelp = "重新开始一轮 · \(plan.displayName)\n重新执行已启用的任务并重新计算次数和消耗额度。"
-        let title = "\(model.runTitle(for: planID)) · \(plan.displayName)"
+        canStart = model.canStartSelectedPlan
+        resumeTarget = model.resumeTarget
+        let resumeTitle = "继续上次 · \(plan.displayName)"
+        if resumeTarget != nil {
+            resumeHelp = resumeTitle + "\n跳过已完成的任务，作战只使用现有理智。"
+        } else {
+            resumeHelp = resumeTitle + (model.isFightRecoveryBusy ? "\n当前操作结束后可用。" : "\n没有可继续的任务。")
+        }
+        let title = "开始 · \(plan.displayName)"
         if canStart {
-            startHelp = title + "\n" + model.runHelp(for: planID)
+            startHelp = title + "\n按当前方案执行所有已启用的任务。"
         } else if model.isMAAMaintenanceRunning {
             startHelp = title + "\nMAA 维护结束后可运行方案"
         } else if model.isWorkflowRunning || model.applicationUpdateState.blocksWorkflow {

@@ -1,54 +1,43 @@
 import AutoMAAKit
 import SwiftUI
 
-private enum PlanDetailSection { case settings, activity }
+struct PlanWorkspaceSelection: Equatable {
+    private(set) var task: TaskKind
+
+    init(plan: AutomationPlan) {
+        task = plan.enabledTasks.first ?? plan.stepOrder.first ?? .fight
+    }
+
+    mutating func showSettings(for task: TaskKind) {
+        self.task = task
+    }
+}
 
 struct PlanEditorView: View {
     @EnvironmentObject private var model: AppModel
     @Binding var plan: AutomationPlan
-    @State private var selectedTask: TaskKind?
-    @State private var detailSection = PlanDetailSection.settings
     @State private var showsRename = false
     @State private var confirmsDelete = false
 
-    init(plan: Binding<AutomationPlan>) {
-        _plan = plan
-        _selectedTask = State(initialValue: plan.wrappedValue.stepOrder.first)
+    private var selection: PlanWorkspaceSelection {
+        get { model.planWorkspaceSelections[plan.id] ?? .init(plan: plan) }
+        nonmutating set { model.planWorkspaceSelections[plan.id] = newValue }
     }
 
     var body: some View {
-        WorkspaceColumns {
-            taskList
+        let statuses = model.taskStatuses(for: plan)
+        let progress = model.continuation(for: plan.id)
+        return WorkspaceColumns {
+            taskList(statuses, progress: progress)
         } detail: {
-            switch detailSection {
-            case .settings:
-                if let selectedTask {
-                    PlanTaskInspector(plan: $plan, task: selectedTask)
-                } else {
-                    ContentUnavailableView("选择任务", systemImage: "slider.horizontal.3")
-                }
-            case .activity:
-                PlanActivityView(planID: plan.id)
-            }
+            PlanTaskInspector(plan: $plan, task: selection.task)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .workspaceToolbar(for: .plan(plan.id), title: plan.displayName, actions: toolbarActions,
-            modes: WorkspaceToolbarModes(options: [
-                .init(title: "任务设置", symbol: "slider.horizontal.3", help: "任务设置 · 调整所选任务的参数"),
-                .init(title: "运行概况", symbol: "checklist", help: "运行概况 · 查看本轮进度，继续未完成任务或处理作战结果")
-            ], selectedIndex: detailSection == .settings ? 0 : 1) { index in
-                detailSection = index == 0 ? .settings : .activity
-            })
-        .onAppear { selectInitialTask() }
-        .onChange(of: plan.id) { _, _ in
+        .workspaceToolbar(for: .plan(plan.id), title: plan.displayName, actions: toolbarActions)
+        .onChange(of: plan.id, initial: true) { _, _ in
             showsRename = false
             confirmsDelete = false
-            selectInitialTask()
-        }
-        .onChange(of: model.planActivityRequest) { _, _ in applyDetailRequest() }
-        .onChange(of: model.fightSettingsPlanID) { _, _ in applyDetailRequest() }
-        .onChange(of: isCurrentPlanRunning) { _, running in
-            if running { detailSection = .activity }
+            if model.planWorkspaceSelections[plan.id] == nil { selection = .init(plan: plan) }
         }
         .sheet(isPresented: $showsRename) {
             PlanRenameSheet(name: plan.name) { name in
@@ -68,10 +57,15 @@ struct PlanEditorView: View {
     }
 
     private var toolbarActions: [WorkspaceToolbarAction] {
-        [
+        let hasLog = isCurrentPlanRunning || model.activityEntries.contains { $0.planID == plan.id && !$0.isManualFightDecision }
+        return [
             .init(id: "plan.arrangement", title: "执行安排 · 设置账号、定时与运行策略", symbol: "calendar.badge.clock",
                   handler: { model.showArrangement(for: plan.id) }),
             .init(id: "plan.more", title: "方案操作", symbol: "ellipsis", menu: [
+                .action(isCurrentPlanRunning ? "查看实时日志" : "查看上次运行日志", isEnabled: hasLog) {
+                    model.showPlanLog(for: plan.id)
+                },
+                .separator,
                 .action("重命名方案…", isEnabled: !model.isWorkflowRunning) { showsRename = true },
                 .action("复制方案", isEnabled: !model.isWorkflowRunning) {
                     guard !model.isWorkflowRunning else { return }
@@ -83,9 +77,10 @@ struct PlanEditorView: View {
         ]
     }
 
-    private var taskList: some View {
-        let statuses = taskStatuses
-        let progress = model.continuation(for: plan.id)
+    private func taskList(_ statuses: PlanTaskStatusSnapshot, progress: PlanContinuation) -> some View {
+        let issues = progress.pendingItems.filter { $0.reason != nil || $0.lastFailure != nil || $0.targets == [.weeklyAnnihilation] }
+        let pendingTasks = Set(issues.map(\.step.task) + progress.fightRecoveryItems.map(\.step.task))
+        let canReorder = !model.isWorkflowRunning && statuses.taskOrder == plan.stepOrder
         return VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text([accountSummary, scheduleSummary].compactMap { $0 }.joined(separator: " · "))
@@ -93,10 +88,10 @@ struct PlanEditorView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                if model.planRunState(planID: plan.id) == .configurationIncomplete,
-                   detailSection == .settings || !progress.hasPendingWork {
-                    Button("检查配置") { model.readinessRequest = PlanReadinessRequest(id: plan.id) }
-                        .buttonStyle(.link).fixedSize()
+                if model.planRunState(planID: plan.id) == .configurationIncomplete {
+                    ActionTextButton(title: "检查配置", symbol: "exclamationmark.circle", tint: .orange) {
+                        model.readinessRequest = PlanReadinessRequest(id: plan.id)
+                    }
                 }
             }
             .font(.caption)
@@ -104,15 +99,16 @@ struct PlanEditorView: View {
             Divider()
 
             List(selection: taskSelection) {
-                ForEach(plan.stepOrder) { task in
-                    taskRow(task, status: statuses.status(for: task))
+                ForEach(statuses.taskOrder) { task in
+                    let needsRetry = !isCurrentPlanRunning && progress.hasPendingWork && pendingTasks.contains(task)
+                    taskRow(task, status: statuses.status(for: task, hasPendingIssue: needsRetry), accounts: statuses.accounts(for: task))
                         .tag(task)
-                        .moveDisabled(model.isWorkflowRunning)
-                        .listRowInsets(EdgeInsets(top: 7, leading: 10, bottom: 7, trailing: 10))
-                        .contextMenu { taskMenu(task) }
+                        .moveDisabled(!canReorder)
+                        .listRowInsets(EdgeInsets(top: 5, leading: 10, bottom: 5, trailing: 8))
+                        .contextMenu { taskMenu(task, canReorder: canReorder) }
                 }
                 .onMove { source, destination in
-                    guard !model.isWorkflowRunning else { return }
+                    guard !model.isWorkflowRunning, plan.stepOrder == statuses.taskOrder else { return }
                     plan.stepOrder.move(fromOffsets: source, toOffset: destination)
                 }
             }
@@ -123,49 +119,46 @@ struct PlanEditorView: View {
         }
     }
 
-    private func taskRow(_ task: TaskKind, status: PlanTaskStatus) -> some View {
-        let summary = taskSummary(task)
-        let fightBudget = task == .fight ? plan.fight.regularFightBudgetSummary : nil
+    private func taskRow(_ task: TaskKind, status: PlanTaskStatus, accounts: [PlanTaskStatusSnapshot.Account]) -> some View {
+        let summary = plan.summary(for: task)
+        let completed = accounts.filter { $0.status == .success }.count
+        let statusDescription = status == .partial ? "\(accounts.count) 个账号中已有 \(completed) 个完成" : status.description
         return HStack(spacing: 8) {
             Toggle("启用\(task.title)", isOn: enabledBinding(for: task))
-                .labelsHidden()
-                .toggleStyle(.checkbox)
+                .labelsHidden().toggleStyle(.checkbox)
+                .frame(width: 18)
                 .disabled(model.isWorkflowRunning)
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(task.title).font(.body.weight(.medium))
-                    if let fightBudget {
-                        Text(fightBudget)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if !summary.isEmpty {
-                        Text(summary).font(.caption).foregroundStyle(.secondary)
-                            .lineLimit(1).help(summary)
-                    }
-                }
-                Spacer(minLength: 0)
-                PlanTaskFeedback(status: status)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(task.title).font(.body.weight(.medium))
+                    .foregroundStyle(plan.isEnabled(task) ? .primary : .secondary)
+                Text(summary).font(.caption).foregroundStyle(.secondary).help(summary)
             }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            // The list owns selection and dragging. A click on the already selected task also reopens its settings.
-            .simultaneousGesture(TapGesture().onEnded { selectTask(task) }, including: detailSection == .activity ? .all : .none)
-            .accessibilityElement(children: .ignore)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityLabel("\(model.isWorkflowRunning ? "查看" : "编辑")\(task.title)参数")
-            .accessibilityValue([fightBudget, summary, status.description].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "，"))
-            .accessibilityAction { selectTask(task) }
+            if status != .none {
+                Button {
+                    model.showTaskRecord(for: plan.id, task: task)
+                } label: {
+                    PlanTaskFeedback(status: status, completed: completed, total: accounts.count)
+                        .frame(minWidth: 26, minHeight: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("查看\(task.title)的运行记录")
+                .accessibilityValue(statusDescription)
+                .help("\(statusDescription) · 查看运行记录")
+            }
         }
-        .padding(.vertical, 2)
+        .frame(minHeight: 26)
         .contentShape(Rectangle())
         .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder
-    private func taskMenu(_ task: TaskKind) -> some View {
+    private func taskMenu(_ task: TaskKind, canReorder: Bool) -> some View {
         Button(model.isWorkflowRunning ? "查看参数" : "编辑参数") {
-            selectTask(task)
+            selection.showSettings(for: task)
         }
         Button(plan.isEnabled(task) ? "停用任务" : "启用任务") {
             enabledBinding(for: task).wrappedValue.toggle()
@@ -173,9 +166,9 @@ struct PlanEditorView: View {
         .disabled(model.isWorkflowRunning)
         Divider()
         Button("上移") { move(task, by: -1) }
-            .disabled(model.isWorkflowRunning || plan.stepOrder.first == task)
+            .disabled(!canReorder || plan.stepOrder.first == task)
         Button("下移") { move(task, by: 1) }
-            .disabled(model.isWorkflowRunning || plan.stepOrder.last == task)
+            .disabled(!canReorder || plan.stepOrder.last == task)
     }
 
     private var targetAccountCount: Int {
@@ -202,40 +195,10 @@ struct PlanEditorView: View {
     }
 
     private var taskSelection: Binding<TaskKind?> {
-        Binding(get: { selectedTask }, set: { task in
-            selectedTask = task
-            if task != nil { detailSection = .settings }
+        Binding(get: { selection.task }, set: { task in
+            guard let task, task != selection.task else { return }
+            selection.showSettings(for: task)
         })
-    }
-
-    private var taskStatuses: PlanTaskStatusSnapshot {
-        PlanTaskStatusSnapshot(plan: plan, clients: model.configuration.clients,
-            state: model.executionState, entries: model.activityEntries,
-            weeklyAnnihilation: model.weeklyAnnihilation,
-            activeRun: model.isWorkflowRunning ? .init(planID: model.activePlanID, runID: model.activeRunID,
-                phase: model.activePhase, isCancelling: model.isCancellingRun) : nil,
-            now: model.currentDate)
-    }
-
-    private func selectInitialTask() {
-        selectedTask = plan.stepOrder.first
-        detailSection = isCurrentPlanRunning || model.continuation(for: plan.id).hasPendingWork ? .activity : .settings
-        applyDetailRequest()
-    }
-
-    private func applyDetailRequest() {
-        if model.fightSettingsPlanID == plan.id {
-            model.fightSettingsPlanID = nil
-            selectTask(.fight)
-        } else if model.planActivityRequest == plan.id {
-            model.planActivityRequest = nil
-            detailSection = .activity
-        }
-    }
-
-    private func selectTask(_ task: TaskKind) {
-        selectedTask = task
-        detailSection = .settings
     }
 
     private func move(_ task: TaskKind, by offset: Int) {
@@ -244,7 +207,7 @@ struct PlanEditorView: View {
               plan.stepOrder.indices.contains(index + offset)
         else { return }
         plan.stepOrder.swapAt(index, index + offset)
-        selectedTask = task
+        taskSelection.wrappedValue = task
     }
 
     private func enabledBinding(for task: TaskKind) -> Binding<Bool> {
@@ -261,36 +224,12 @@ struct PlanEditorView: View {
             }
         }
     }
-
-    private func taskSummary(_ task: TaskKind) -> String {
-        guard plan.isEnabled(task) else { return "" }
-        switch task {
-        case .fight:
-            var parts: [String] = []
-            if plan.fight.usesCustomSettings {
-                parts.append(plan.fight.stageStrategy == .fixed ? plan.fight.stage : plan.fight.stageStrategy.title)
-            }
-            if plan.fight.weeklyAnnihilation.enabled { parts.append("每周剿灭") }
-            return parts.joined(separator: " · ")
-        case .recruit:
-            guard plan.recruit.usesCustomSettings else { return "" }
-            return "\(plan.recruit.times) 次" + (plan.recruit.expedite ? " · 使用加急许可" : "")
-        case .infrast:
-            return plan.infrast.usesCustomSettings ? plan.infrast.mode.title : ""
-        case .mall:
-            guard plan.mall.usesCustomSettings else { return "" }
-            return [plan.mall.visitFriends ? "访友信用" : nil, plan.mall.shopping ? "商店购物" : nil, plan.mall.creditFight ? "信用作战" : nil]
-                .compactMap { $0 }.joined(separator: " · ")
-        case .award:
-            guard plan.award.usesCustomSettings else { return "" }
-            let count = [plan.award.dailyWeekly, plan.award.mail, plan.award.freeRecruit, plan.award.orundum, plan.award.mining, plan.award.specialAccess].filter { $0 }.count
-            return "\(count) 项奖励"
-        }
-    }
 }
 
 private struct PlanTaskFeedback: View {
     let status: PlanTaskStatus
+    let completed: Int
+    let total: Int
 
     var body: some View {
         Group {
@@ -298,14 +237,14 @@ private struct PlanTaskFeedback: View {
             case .none: Color.clear
             case .running: ProgressView().controlSize(.small)
             case .success: symbol(.completed)
+            case .partial: Text("\(completed)/\(total)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            case .skipped: Image(systemName: "minus.circle").foregroundStyle(.secondary)
             case .failure: symbol(.failed)
             case .cancelled: Image(systemName: "slash.circle").foregroundStyle(.secondary)
             case .attention: symbol(.awaitingReview)
             }
         }
         .font(.system(size: 14))
-        .frame(width: 18, height: 18)
-        .help(status.description)
         .accessibilityHidden(true)
     }
 
@@ -320,9 +259,11 @@ private extension PlanTaskStatus {
         case .none: ""
         case .running: "正在执行当前账号的任务"
         case .success: "所有目标账号均已完成"
-        case .failure: "有任务执行失败，查看运行概况了解原因"
-        case .cancelled: "任务已取消，尚未完成的部分可继续运行"
-        case .attention: "有结果需要处理，查看运行概况"
+        case .partial: "部分账号已完成"
+        case .skipped: "有账号已跳过或无需执行"
+        case .failure: "有账号执行失败"
+        case .cancelled: "上次已停止"
+        case .attention: "有账号需要留意"
         }
     }
 }

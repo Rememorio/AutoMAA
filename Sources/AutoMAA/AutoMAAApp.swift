@@ -78,10 +78,13 @@ private struct AutoMAACommands: Commands {
     @FocusedValue(\.workspaceChromeController) private var workspaceChrome
 
     var body: some Commands {
+        let resumeTarget = model.resumeTarget
         CommandGroup(replacing: .sidebar) {
             Button("切换边栏") { workspaceChrome?.toggleSidebar(nil) }
                 .keyboardShortcut("s", modifiers: [.command, .control])
                 .disabled(workspaceActive != true || workspaceChrome == nil || hasWorkspaceSheet)
+            Button("今日总览") { model.selection = .overview }
+                .disabled(workspaceActive != true || hasWorkspaceSheet)
         }
         CommandGroup(replacing: .appInfo) {
             Button("关于 AutoMAA") { showSettings(.about) }
@@ -94,11 +97,14 @@ private struct AutoMAACommands: Commands {
             }
         }
         CommandGroup(after: .newItem) {
-            Button(runCommandTitle) { model.runSelectedPlan() }
+            Button("开始") { model.runSelectedPlan() }
                 .keyboardShortcut("r", modifiers: [.command])
-                .disabled(operationScope != .workspace || model.commandRunRequest == nil)
-            Button("重新开始一轮…") { model.requestNewRound() }
-                .disabled(operationScope != .workspace || model.restartableRoundID == nil)
+                .disabled(operationScope != .workspace || !model.canStartSelectedPlan)
+            Button("继续上次") {
+                if let resumeTarget { model.resume(resumeTarget) }
+            }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(operationScope != .workspace || resumeTarget == nil)
             Button(operationScope.cancelTitle) { operationScope.cancel(in: model) }
                 .keyboardShortcut(".", modifiers: [.command])
                 .disabled(!operationScope.canCancel(in: model))
@@ -118,20 +124,13 @@ private struct AutoMAACommands: Commands {
 
     private var hasWorkspaceSheet: Bool {
         model.entityEditor != nil || model.readinessRequest != nil || model.arrangementRequest != nil
-            || model.updateDetailsRequest != nil || model.fightRecoveryDestination != nil || model.restartPrompt != nil
+            || model.updateDetailsRequest != nil || model.fightRecoveryDestination != nil
     }
 
     private var operationScope: OperationCommandScope {
         guard let window = NSApp.keyWindow else { return .unavailable }
         return OperationCommandScope.resolve(focusedScope: focusedOperation, workspaceActive: workspaceActive == true,
             hasSheet: window.attachedSheet != nil || window.sheetParent != nil || (workspaceActive == true && hasWorkspaceSheet))
-    }
-
-    private var runCommandTitle: String {
-        guard let planID = model.commandPlanID else {
-            return "运行新一轮"
-        }
-        return model.runTitle(for: planID)
     }
 
     private func showSettings(_ section: SettingsSection) {

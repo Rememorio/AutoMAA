@@ -83,7 +83,7 @@ struct ContextNavigationTests {
         #expect(model.selection == .activity)
         #expect(model.activitySearch.isEmpty)
         #expect(model.activityFilter == .all)
-        #expect(model.activityNavigationRequest?.runID == planRunID)
+        #expect(model.activityNavigationRequest?.sessionID == ActivityHistory.sessions(from: history.load()).first { $0.runID == planRunID }?.id)
     }
 
     @Test("history clearing preserves the other scope, logs and active work", arguments: [false, true])
@@ -127,6 +127,64 @@ struct ContextNavigationTests {
         #expect(model.activitySearch == "已有条件")
         #expect(model.activityFilter == .attention)
         #expect(model.feedback.notice(for: .workspace, style: .toast)?.message.contains("记录已被清除") == true)
+    }
+
+    @Test("a plan's log opens its own latest session in full, including older records without run IDs", arguments: [false, true])
+    @MainActor
+    func planLogDestination(legacy: Bool) throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = makeModel(root: root)
+        let plan = try #require(model.configuration.plans.first)
+        let history = HistoryStore(directories: model.directories)
+        let now = Date()
+        history.append(.init(timestamp: now.addingTimeInterval(-60), level: .success, message: "上一次",
+                             runID: UUID(), phase: .completed, planID: plan.id))
+        history.append(.init(timestamp: now, level: .success, message: "本次", runID: legacy ? nil : UUID(),
+                             phase: .completed, planID: plan.id))
+        history.append(.init(timestamp: now.addingTimeInterval(30), level: .success, message: "其他方案",
+                             runID: UUID(), phase: .completed, planID: UUID()))
+        history.append(.init(timestamp: now.addingTimeInterval(40), level: .info, message: "人工登记",
+                             manualFightDecision: true, planID: plan.id))
+        let expected = try #require(ActivityHistory.sessions(from: history.load()).first { $0.entries.last?.message == "本次" })
+        model.activitySearch = "旧关键词"
+        model.activityFilter = .failed
+        model.activityOnlyWarnings = true
+        model.showPlanLog(for: plan.id)
+        #expect(model.selection == .activity)
+        #expect(model.activityNavigationRequest?.sessionID == expected.id)
+        #expect(model.activityRecordSection == .process && !model.activityOnlyWarnings)
+        #expect(model.activitySearch.isEmpty && model.activityFilter == .all)
+    }
+
+    @Test("an account log opens the exact attempt and event even after another attempt or an active filter")
+    @MainActor
+    func accountLogKeepsEventAndSessionTogether() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = makeModel(root: root)
+        let store = HistoryStore(directories: model.directories)
+        let planID = try #require(model.configuration.plans.first?.id)
+        let roundID = UUID()
+        let earlier = LogEntry(level: .error, message: "中断", runID: UUID(), phase: .runningTask, planID: planID,
+                               task: .fight, roundID: roundID)
+        let later = LogEntry(level: .success, message: "完成", runID: UUID(), phase: .runningTask, planID: planID,
+                             task: .fight, roundID: roundID)
+        store.append(earlier)
+        store.append(later)
+        let sessions = ActivityHistory.sessions(from: store.load())
+        let session = try #require(sessions.first { $0.runID == earlier.runID })
+        model.activitySearch = "旧过滤条件"
+        model.activityFilter = .failed
+        model.activityOnlyWarnings = true
+
+        model.showActivityLog(sessionID: session.id, entryID: later.id)
+        #expect(model.activityNavigationRequest == nil)
+        model.showActivityLog(sessionID: session.id, entryID: earlier.id)
+        #expect(model.selection == .activity && model.activityRecordSection == .process)
+        #expect(model.activityNavigationRequest?.sessionID == session.id)
+        #expect(model.activityNavigationRequest?.entryID == earlier.id)
+        #expect(model.activityFilter == .all && model.activitySearch.isEmpty && !model.activityOnlyWarnings)
     }
 
     @Test("readiness repairs target the owning settings, client or account without changing plan scope")
@@ -233,7 +291,7 @@ struct ContextNavigationTests {
         try store.save(state)
         model.openFightStageSettings(for: step)
         #expect(model.selection == .activity)
-        #expect(model.fightSettingsPlanID == nil)
+        #expect(model.planWorkspaceSelections[plan.id] == nil)
         #expect(!model.canOpenFightStageSettings(for: step))
 
         progress.regular = failure
@@ -242,7 +300,8 @@ struct ContextNavigationTests {
         try store.save(state)
         model.openFightStageSettings(for: step)
         #expect(model.selection == .plan(plan.id))
-        #expect(model.fightSettingsPlanID == plan.id)
+        let workspace = try #require(model.planWorkspaceSelections[plan.id])
+        #expect(workspace.task == .fight)
     }
 
     private func temporaryRoot() -> URL {

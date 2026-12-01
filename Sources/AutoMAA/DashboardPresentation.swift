@@ -75,6 +75,12 @@ struct DashboardAttentionItem: Identifiable, Equatable {
     let detail: String
     let destination: Destination
     var recovery: FightRecoveryItem?
+
+    func inlineRecovery(focusedPlanID: UUID?) -> FightRecoveryItem? {
+        guard let recovery else { return nil }
+        return recovery.step.planID == focusedPlanID || recovery.canConfirmWeeklyCompletion
+            || recovery.result.reason == .missingRegularTarget ? recovery : nil
+    }
 }
 
 private extension ReadinessIssue {
@@ -140,11 +146,18 @@ struct DashboardSnapshot {
             let recovery = progress.fightRecoveryItems
             if !isRunning, summary.runState == .ready || summary.runState == .configurationIncomplete,
                !recovery.isEmpty {
-                let single = recovery.count == 1 ? recovery[0] : nil
-                results.append(.init(id: "result/\(summary.id)", title: single?.fightSummary ?? "\(recovery.count) 项作战未完成",
-                    detail: summary.plan.displayName, destination: .planActivity(summary.id), recovery: single))
+                for item in recovery where item.canConfirmWeeklyCompletion {
+                    results.append(.init(id: "reward/\(item.id)", title: item.title, detail: summary.plan.displayName,
+                                         destination: .planActivity(summary.id), recovery: item))
+                }
+                let others = recovery.filter { !$0.canConfirmWeeklyCompletion }
+                if !others.isEmpty {
+                    results.append(.init(id: "result/\(summary.id)", title: DashboardPlanStatus.recoveryTitle(others),
+                        detail: summary.plan.displayName, destination: .planActivity(summary.id),
+                        recovery: others.count == 1 ? others[0] : nil))
+                }
             } else if !isRunning, summary.id != focusedID, summary.runState == .ready, progress.resumableRoundID != nil {
-                results.append(.init(id: "resume/\(summary.id)", title: "本轮剩余 \(progress.remainingCount) 项",
+                results.append(.init(id: "resume/\(summary.id)", title: "还剩 \(progress.remainingCount) 项任务",
                     detail: summary.plan.displayName, destination: .planActivity(summary.id)))
             }
             for issue in summary.readiness.directIssues + summary.readiness.externalBlockers where issue.severity == .error {

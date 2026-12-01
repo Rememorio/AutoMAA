@@ -18,6 +18,17 @@ enum ActivityRecordPresentation {
         return client.displayName
     }
 
+    static func accountName(_ entry: LogEntry, clients: [ClientConfiguration]) -> String? {
+        if let client = clients.first(where: { $0.id == entry.clientID }),
+           let account = client.accounts.first(where: { $0.id == entry.accountID }) {
+            return "\(client.displayName) · \(account.displayName)"
+        }
+        if entry.accountID != nil, entry.message.hasPrefix("账号「"), let end = entry.message.range(of: "」：") {
+            return String(entry.message.dropFirst(3)[..<end.lowerBound])
+        }
+        return context(entry, clients: clients)
+    }
+
     static func showsContext(in visibleEntries: [LogEntry], at index: Int) -> Bool {
         let entry = visibleEntries[index]
         guard entry.clientID != nil || entry.accountID != nil else { return false }
@@ -35,8 +46,8 @@ enum ActivityRecordPresentation {
             let resolved = summary.completedSteps + summary.unnecessarySteps + summary.manuallyHandledSteps
             parts.append("\(resolved)/\(summary.totalSteps) 项")
             if summary.failedSteps > 0 { parts.append("\(summary.failedSteps) 项失败") }
-            else if summary.unconfirmedSteps > 0 { parts.append("\(summary.unconfirmedSteps) 项待确认") }
-            else if summary.pendingWeeklyAnnihilation > 0 { parts.append("剿灭待补打") }
+            else if summary.unconfirmedSteps > 0 { parts.append("\(summary.unconfirmedSteps) 项结果未确认") }
+            else if summary.pendingWeeklyAnnihilation > 0 { parts.append("本周剿灭未完成") }
         } else {
             parts.append("\(session.entries.count) 条记录")
         }
@@ -54,19 +65,15 @@ enum ActivityRecordPresentation {
         guard let result = session.runSummary else { return session.outcome.title }
         let handled = result.completedSteps + result.unnecessarySteps + result.manuallyHandledSteps
         let outcomes = ActivityAccountSummary.groups(in: session).flatMap(\.outcomes)
-        var parts: [String] = []
-        if outcomes.filter(\.isHandledTaskOutcome).count != handled || outcomes.isEmpty {
-            parts.append("本轮已处理 \(handled)/\(result.totalSteps) 项")
-        }
+        var parts = [session.outcome.title, "\(handled)/\(result.totalSteps) 项已处理"]
         if result.failedSteps > outcomes.count(where: { $0.level == .error || $0.fightResult?.status == .failed }) {
             parts.append("\(result.failedSteps) 项失败")
         }
         if result.unconfirmedSteps > outcomes.count(where: { $0.fightResult?.status == .unconfirmed }) {
-            parts.append("\(result.unconfirmedSteps) 项待核实")
+            parts.append("\(result.unconfirmedSteps) 项结果未确认")
         }
         if result.unexecutedSteps > 0 { parts.append("\(result.unexecutedSteps) 项未执行") }
-        if result.pendingWeeklyAnnihilation > 0 { parts.append("\(result.pendingWeeklyAnnihilation) 个账号剿灭待补打") }
-        if [.cancelled, .failed, .unfinished].contains(session.outcome) { parts.insert(session.outcome.title, at: 0) }
+        if result.pendingWeeklyAnnihilation > 0 { parts.append("\(result.pendingWeeklyAnnihilation) 个账号本周剿灭未完成") }
         return parts.joined(separator: " · ")
     }
 
@@ -89,16 +96,26 @@ struct ActivityRecordDetail: View {
     let session: ActivitySession
     let title: String
     let section: ActivityRecordSection
+    var navigation: ActivityNavigationRequest?
 
     var body: some View {
         VStack(spacing: 0) {
             ActivityRecordHeader(session: session, title: title)
                 .padding(.horizontal, 16).padding(.vertical, 12)
             Divider()
-            ScrollView {
-                ActivitySessionContents(session: session, section: section)
-                    .padding(.horizontal, 16).padding(.vertical, 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    ActivitySessionContents(session: session, section: section,
+                                            highlightedEntryID: navigation?.sessionID == session.id ? navigation?.entryID : nil)
+                        .padding(.horizontal, 16).padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .task(id: navigation?.id) {
+                    guard section == .process, navigation?.sessionID == session.id, let entryID = navigation?.entryID else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    proxy.scrollTo(entryID, anchor: .center)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -108,52 +125,23 @@ struct ActivityRecordDetail: View {
 struct ActivityRecordHeader: View {
     let session: ActivitySession
     let title: String
-    var showFullHistory: (() -> Void)? = nil
-
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                heading
-                metadataLabel
-                actions
-            }
-            .fixedSize(horizontal: true, vertical: false)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    heading
-                    actions.fixedSize(horizontal: true, vertical: false)
-                }
-                metadataLabel
-            }
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.title3.weight(.semibold)).textSelection(.enabled)
+            Text(metadata).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
+        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var heading: some View {
-        Text(title).font(.headline).textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var metadataLabel: some View {
-        Text(metadata).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    @ViewBuilder private var actions: some View {
-        if let showFullHistory {
-            ActionTextButton(title: "完整记录", symbol: "clock.arrow.circlepath",
-                             help: "在运行记录中查看该次结果和日志", action: showFullHistory)
-        }
-    }
-
     private var metadata: String {
-        var parts = [session.startedAt.formatted(.dateTime.year().month().day().hour().minute())]
+        let date = Date.FormatStyle.dateTime.year().month().day().hour().minute()
+        var parts = [session.startedAt.formatted(session.startBlocker == nil ? date : date.second())]
         if session.endedAt.timeIntervalSince(session.startedAt) >= 1 {
             parts.append(ActivityRecordPresentation.duration(from: session.startedAt, to: session.endedAt))
         }
         let summary = ActivityRecordPresentation.summary(session)
-        if !summary.isEmpty { parts.append(summary) }
+        parts.append(summary)
         return parts.joined(separator: " · ")
     }
 }
@@ -172,8 +160,8 @@ struct ActivitySessionContents: View {
     @EnvironmentObject private var model: AppModel
     let session: ActivitySession
     var section = ActivityRecordSection.results
+    var highlightedEntryID: UUID?
     @State private var expandedTaskAccounts: Set<ActivityAccountSummary.ID> = []
-    @State private var onlyAttention = false
     @State private var feedbackVisibilityID = UUID()
 
     private var attentionEntries: [LogEntry] { session.entries.filter { $0.level == .warning || $0.level == .error } }
@@ -188,17 +176,18 @@ struct ActivitySessionContents: View {
                         }
                     }
                     Spacer(minLength: 12)
-                    Toggle("只看警告与错误", isOn: $onlyAttention)
+                    Toggle("只看警告与错误", isOn: $model.activityOnlyWarnings)
                         .toggleStyle(.checkbox).font(.caption).fixedSize()
                         .help("只显示警告与错误")
                 }
             }
             if section == .results {
                 results
-            } else if onlyAttention, attentionEntries.isEmpty {
+            } else if model.activityOnlyWarnings, attentionEntries.isEmpty {
                 Text("这次运行没有警告或错误").font(.callout).foregroundStyle(.secondary)
             } else {
-                ActivityLogRows(entries: onlyAttention ? attentionEntries : session.entries)
+                ActivityLogRows(entries: model.activityOnlyWarnings ? attentionEntries : session.entries,
+                                highlightedEntryID: highlightedEntryID)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -211,76 +200,82 @@ struct ActivitySessionContents: View {
 
     private var results: some View {
         let summary = ActivityResultSummary(session: session)
-        var events = summary.exceptions
-        if summary.accounts.isEmpty, let last = session.entries.last,
-           last.runSummary == nil || [.failed, .cancelled].contains(last.phase) {
-            events.append(last)
-        }
-        events.append(contentsOf: summary.notices)
-
-        return VStack(alignment: .leading, spacing: 14) {
-            if !events.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(events.enumerated()), id: \.element.id) { index, entry in
-                        resultRow(entry, index: index)
+        return VStack(alignment: .leading, spacing: 12) {
+            if !summary.generalEvents.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    if session.startBlocker != nil {
+                        Text("运行前检查").font(.headline).accessibilityAddTraits(.isHeader)
+                    }
+                    ForEach(summary.generalEvents) { entry in
+                        resultRow(entry, showsContext: true)
                     }
                 }
             }
-            ForEach(summary.accounts) { account in
-                let fight = account.fight
-                let lines = account.fightLines
-                let tasks = account.completedTasks
-                if !lines.isEmpty || !tasks.isEmpty {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(accountName(account.lastEvent) ?? "历史账号")
-                            .font(.callout.weight(.semibold))
-                            .accessibilityAddTraits(.isHeader)
-                            .padding(.bottom, 5)
-                        ForEach(lines.indices, id: \.self) { index in
-                            resultLine(lines[index])
-                                .activityTableRow(index)
-                        }
-                        if let fight, !lines.isEmpty, fight.isHandledTaskOutcome {
-                            ActivityEntryDetails(entry: fight, showsRecordedDrops: false)
-                                .padding(.horizontal, 8)
-                            earlierAttempts(summary.earlierFailuresByOutcome[fight.id])
-                        }
-                        if !tasks.isEmpty {
-                            DisclosureGroup(isExpanded: Binding {
-                                expandedTaskAccounts.contains(account.id)
-                            } set: { expanded in
-                                if expanded { expandedTaskAccounts.insert(account.id) }
-                                else { expandedTaskAccounts.remove(account.id) }
-                            }) {
-                                VStack(alignment: .leading, spacing: 0) {
-                                    ForEach(Array(tasks.enumerated()), id: \.element.id) { index, entry in
-                                        Text(entry.accountResultMessage)
-                                            .activityTableRow(index)
-                                        ActivityEntryDetails(entry: entry).padding(.horizontal, 8)
-                                        earlierAttempts(summary.earlierFailuresByOutcome[entry.id])
-                                    }
-                                }
-                                .textSelection(.enabled)
-                            } label: {
-                                let summary = expandedTaskAccounts.contains(account.id)
-                                    ? "\(tasks.count) 项任务" : tasks.compactMap { $0.task?.title }.joined(separator: "、")
-                                Text("已完成 · " + summary)
-                                    .foregroundStyle(.secondary)
-                                    .activityTableRow(lines.count)
-                            }
-                            .font(.callout)
-                        }
-                    }
-                }
+            ForEach(summary.accountsInDisplayOrder) { account in
+                accountResults(account, summary: summary)
+                Divider()
             }
         }
     }
 
-    private func resultLine(_ line: ActivityResultLine) -> some View {
+    private func accountResults(_ account: ActivityAccountSummary, summary: ActivityResultSummary) -> some View {
+        let name = accountName(account.lastEvent) ?? "历史账号"
+        let events = summary.eventsByAccount[account.id] ?? []
+        let handled = account.handledTasks
+        // A completed fight phase can precede an unresolved task or an interrupted final report.
+        let separatePhases = account.fight?.isHandledTaskOutcome == true ? [] : account.fightLines
+        let hasInlineResults = !events.isEmpty || !separatePhases.isEmpty
+        return VStack(alignment: .leading, spacing: 7) {
+            if hasInlineResults {
+                Text(name).font(.headline).accessibilityAddTraits(.isHeader)
+                ForEach(events) { entry in resultRow(entry, showsContext: false) }
+                ForEach(separatePhases.indices, id: \.self) { index in
+                    resultLine(separatePhases[index])
+                }
+            }
+            if !handled.isEmpty {
+                DisclosureGroup(isExpanded: Binding {
+                    expandedTaskAccounts.contains(account.id)
+                } set: { expanded in
+                    if expanded { expandedTaskAccounts.insert(account.id) }
+                    else { expandedTaskAccounts.remove(account.id) }
+                }) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(handled) { entry in
+                            if entry.task == .fight {
+                                let lines = account.fightLines
+                                ForEach(lines.indices, id: \.self) { index in resultLine(lines[index]) }
+                            } else {
+                                Text(entry.accountResultMessage)
+                            }
+                            ActivityEntryDetails(entry: entry, showsRecordedDrops: entry.task != .fight)
+                            earlierAttempts(summary.earlierFailuresByOutcome[entry.id])
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 4)
+                    .textSelection(.enabled)
+                } label: {
+                    HStack(alignment: .firstTextBaseline) {
+                        if !hasInlineResults {
+                            Text(name).font(.headline).foregroundStyle(.primary)
+                            Spacer(minLength: 8)
+                        }
+                        Text(account.handledLabel).font(.callout).foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .font(.callout)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func resultLine(_ line: ActivityResultLine, titleColor: Color = .primary) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(line.title).font(.callout)
-            if let drops = line.drops { Text(drops).font(.callout).foregroundStyle(.secondary) }
+            Text(line.title).font(.callout).foregroundStyle(titleColor)
             if let note = line.note { Text(note).font(.caption).foregroundStyle(.secondary) }
+            if let drops = line.drops { Text(drops).font(.callout).foregroundStyle(.secondary) }
         }
         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
     }
@@ -302,30 +297,23 @@ struct ActivitySessionContents: View {
     }
 
     private func accountName(_ entry: LogEntry) -> String? {
-        if let client = model.configuration.clients.first(where: { $0.id == entry.clientID }),
-           let account = client.accounts.first(where: { $0.id == entry.accountID }) {
-            return "\(client.displayName) · \(account.displayName)"
-        }
-        if entry.accountID != nil, entry.message.hasPrefix("账号「"), let end = entry.message.range(of: "」：") {
-            return String(entry.message.dropFirst(3)[..<end.lowerBound])
-        }
-        return ActivityRecordPresentation.context(entry, clients: model.configuration.clients)
+        ActivityRecordPresentation.accountName(entry, clients: model.configuration.clients)
     }
 
-    private func resultRow(_ entry: LogEntry, index: Int) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+    private func resultRow(_ entry: LogEntry, showsContext: Bool) -> some View {
+        let line = entry.exceptionLine
+        let context = showsContext ? accountName(entry) : nil
+        return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 3) {
-                if let context = accountName(entry) {
+                if let context {
                     Text(context).font(.caption).foregroundStyle(.secondary)
                 }
-                resultLine(entry.exceptionLine)
-                    .foregroundStyle(entry.messageColor)
+                resultLine(line, titleColor: entry.messageColor)
             }
             .accessibilityElement(children: .combine)
+            .accessibilityLabel([context, line.title, line.note, line.drops].compactMap { $0 }.joined(separator: "，"))
             .accessibilityHint(entry.level.displayName)
-            .activityTableRow(index)
             ActivityEntryDetails(entry: entry, showsRecordedDrops: false)
-                .padding(.horizontal, 8)
         }
     }
 }
@@ -341,6 +329,7 @@ private extension View {
 
 struct ActivityLiveLog: View {
     let entries: [LogEntry]
+    var navigation: ActivityNavigationRequest?
     @State private var followsLatest = true
     @State private var onlyAttention = false
 
@@ -366,15 +355,21 @@ struct ActivityLiveLog: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        ActivityLogRows(entries: displayedEntries)
+                        ActivityLogRows(entries: displayedEntries, highlightedEntryID: navigation?.entryID)
                             .padding(.trailing, 8)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .task(id: displayedEntries.last?.id) {
                         guard followsLatest, let id = displayedEntries.last?.id else { return }
                         await Task.yield()
-                        guard !Task.isCancelled else { return }
+                        guard !Task.isCancelled, followsLatest else { return }
                         proxy.scrollTo(id, anchor: .bottom)
+                    }
+                    .task(id: navigation?.id) {
+                        guard let id = navigation?.entryID else { return }
+                        await Task.yield()
+                        guard !Task.isCancelled else { return }
+                        proxy.scrollTo(id, anchor: .center)
                     }
                     .onChange(of: followsLatest) { _, follows in
                         guard follows, let id = displayedEntries.last?.id else { return }
@@ -384,6 +379,12 @@ struct ActivityLiveLog: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onChange(of: navigation?.id, initial: true) { _, _ in
+            if navigation?.entryID != nil {
+                onlyAttention = false
+                followsLatest = false
+            }
+        }
     }
 }
 
@@ -391,6 +392,7 @@ struct ActivityLogRows: View {
     @EnvironmentObject private var model: AppModel
     let entries: [LogEntry]
     var showsContext = true
+    var highlightedEntryID: UUID?
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
@@ -408,6 +410,10 @@ struct ActivityLogRows: View {
                         ? ActivityRecordPresentation.context(entry, clients: model.configuration.clients) : nil,
                     showsContextSubtitle: showsContext && ActivityRecordPresentation.showsContext(in: entries, at: index))
                     .activityTableRow(index, horizontal: 10, vertical: 8)
+                    .overlay(alignment: .leading) {
+                        if highlightedEntryID == entry.id { Rectangle().fill(Color.maaAccent).frame(width: 3) }
+                    }
+                    .accessibilityAddTraits(highlightedEntryID == entry.id ? .isSelected : [])
                     .id(entry.id)
             }
         }

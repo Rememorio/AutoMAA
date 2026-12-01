@@ -3,7 +3,60 @@ import Foundation
 
 struct ActivityNavigationRequest: Identifiable, Equatable {
     let id = UUID()
-    let runID: UUID
+    let sessionID: String
+    var entryID: UUID? = nil
+}
+
+struct ActivityTaskRecordEvidence {
+    struct Event {
+        let sessionID: String
+        let entry: LogEntry
+        let isCheckpoint: Bool
+
+        var archivedStatus: String {
+            if entry.isCarriedForwardFight { return "上次结果未确认" }
+            if isCheckpoint { return "本次已跳过" }
+            if let result = entry.fightResult {
+                switch result.status {
+                case .completed: return "已完成"
+                case .failed: return "失败"
+                case .unconfirmed: return "结果未确认"
+                case .unnecessary: return result.reason?.recordedTitle ?? "无需作战"
+                case .manuallyHandled: return "这次已跳过"
+                }
+            }
+            switch entry.level {
+            case .success: return "已完成"
+            case .error: return "失败"
+            case .warning: return "有提醒"
+            case .info: return "未记录结果"
+            }
+        }
+    }
+
+    private(set) var events: [WorkflowStep: Event] = [:]
+    private(set) var startedAt: Date?
+
+    init(target: PlanTaskRecordTarget, sessions: [ActivitySession]) {
+        guard let round = target.roundID else { return }
+        for session in sessions where session.planID == target.planID && session.roundID == round {
+            startedAt = min(startedAt ?? session.startedAt, session.startedAt)
+            for entry in session.entries where entry.planID == target.planID && entry.roundID == round && entry.task == target.task {
+                guard let client = entry.clientID, let account = entry.accountID else { continue }
+                let step = WorkflowStep(planID: target.planID, clientID: client, accountID: account, task: target.task)
+                let checkpoint = entry.isCarriedForwardFight || (entry.level == .info &&
+                    entry.accountResultMessage == target.task.title + "本轮已处理，已跳过")
+                let candidate = Event(sessionID: session.id, entry: entry, isCheckpoint: checkpoint)
+                // A resume can mention another attempt's completed work without executing it again.
+                if let prior = events[step] {
+                    if checkpoint != prior.isCheckpoint {
+                        if checkpoint { continue }
+                    } else if entry.timestamp < prior.entry.timestamp { continue }
+                }
+                events[step] = candidate
+            }
+        }
+    }
 }
 
 extension LogEntry {
@@ -13,8 +66,21 @@ extension LogEntry {
     }
 
     var accountResultMessage: String {
-        guard accountID != nil, message.hasPrefix("账号「"), let end = message.range(of: "」：") else { return message }
-        return String(message[end.upperBound...])
+        var text = message
+        if accountID != nil, text.hasPrefix("账号「"), let end = text.range(of: "」：") {
+            text = String(text[end.upperBound...])
+        }
+        // Older combined reports only recorded their per-stage results in the message.
+        if task == .fight, text.hasPrefix("理智作战：") {
+            for reason in [FightStopReason.navigationUnavailable, .stageUnavailable, .unexpectedStage, .dropRecognitionFailed] {
+                text = text.replacingOccurrences(of: reason.title, with: reason.recordedTitle)
+            }
+        }
+        text = text.replacingOccurrences(of: "剿灭待补打", with: "剿灭未完成")
+        guard text.contains("待核实") || text.contains("待确认") else { return text }
+        if text == "待核实" || text == "待确认" { return "结果未确认" }
+        return text.replacingOccurrences(of: #"(结果|作战|次数|周进度|项)待(?:确认|核实)"#,
+                                         with: "$1未确认", options: .regularExpression)
     }
 
     var terminalOutcome: ActivityOutcome? {
@@ -72,7 +138,7 @@ enum ActivityOutcome {
         case .partial: "部分完成"
         case .partiallyHandled: "部分处理"
         case .incomplete: "未完成"
-        case .awaitingReview: "待核实"
+        case .awaitingReview: "有提醒"
         case .weeklyPending: "本轮结束"
         case .blocked: "未启动"
         case .failed: "失败"
@@ -190,7 +256,20 @@ struct ActivityAccountSummary: Identifiable {
     var fightLines: [ActivityResultLine] {
         unreportedFightPhases.isEmpty ? (fight?.handledFightLines ?? []) : unreportedFightPhases.map(ActivityResultLine.init)
     }
-    var completedTasks: [LogEntry] { outcomes.filter { $0.task != .fight && $0.isHandledTaskOutcome } }
+    var handledTasks: [LogEntry] { outcomes.filter(\.isHandledTaskOutcome) }
+    var exceptions: [LogEntry] {
+        if outcomes.isEmpty { return lastEvent.isSettledPhaseEvent ? [] : [lastEvent] }
+        return outcomes.filter { !$0.isHandledTaskOutcome }
+    }
+
+    var handledLabel: String {
+        let tasks = handledTasks
+        let includesSkipped = tasks.contains { entry in
+            entry.fightResult?.status == .unnecessary || entry.fightResult?.status == .manuallyHandled
+                || entry.executedFightPhases?.isEmpty == true
+        }
+        return "\(tasks.count) 项" + (includesSkipped ? "已处理" : "已完成")
+    }
 
     static func groups(in session: ActivitySession) -> [Self] {
         var order: [ID] = []
@@ -242,6 +321,29 @@ struct ActivityResultLine: Equatable {
             self.init(title: result.reason == .navigationUnavailable ? "本次跳过作战" : "无需作战", note: result.reason?.recordedTitle)
             return
         }
+        if !result.isResolved {
+            var facts: [String] = []
+            if let stage = result.stage, !stage.isEmpty {
+                let name = FightStagePolicy.isAnnihilation(stage) ? "剿灭" : stage
+                facts.append(result.times > 0 ? name : "目标 " + name)
+            } else if result.kind == .annihilation, result.times == 0 {
+                facts.append("目标 剿灭")
+            }
+            if result.times > 0 {
+                let label = (result.unrecognizedSettlements ?? 0) > 0 ? "至少已确认" : "已确认"
+                facts.append("\(label) \(result.times) 次")
+            }
+            if (result.interruptedBatchSize ?? 0) > 0 { facts.append("最后一次结算未确认") }
+            if let phase = result.failurePhase { facts.append(phase.title) }
+            if let reason = result.reason, reason != .interruptedBattle && reason != .navigationUnavailable {
+                facts.append(reason.recordedTitle)
+            }
+            if let missing = result.missingDropRuns { facts.append("\(missing) 次掉落未识别") }
+            if let target = result.fallbackFrom { facts.append("兜底作战，原目标为" + (target.isEmpty ? "游戏当前/上次" : target)) }
+            let drops = result.totalDrops.flatMap { $0.isEmpty ? nil : "已识别掉落：" + $0 }
+            self.init(title: Self.recordedFailureTitle(result), drops: drops, note: facts.isEmpty ? nil : facts.joined(separator: " · "))
+            return
+        }
         guard result.status == .completed, result.times > 0 else {
             let drops = result.totalDrops.flatMap { $0.isEmpty ? nil : "已识别掉落：" + $0 }
             self.init(title: "作战" + result.recordedDescription, drops: drops)
@@ -262,6 +364,26 @@ struct ActivityResultLine: Equatable {
         if let original = result.fallbackFrom { notes.append("兜底作战，原目标为" + (original.isEmpty ? "游戏当前/上次" : original)) }
         self.init(title: "\(target) × \(count)", drops: result.dropsSummary,
                   note: notes.isEmpty ? nil : notes.joined(separator: " · "))
+    }
+
+    private static func recordedFailureTitle(_ result: FightResult) -> String {
+        if result.reason == .navigationUnavailable { return "未确认剿灭入口" }
+        guard result.reason == .interruptedBattle else {
+            return result.status == .failed ? "作战失败" : "作战结果未确认"
+        }
+        let observedBattle = result.times > 0 || result.failurePhase == .battleOrSettlement || (result.interruptedBatchSize ?? 0) > 0
+        if observedBattle {
+            let recordedRegularStage = result.kind == nil
+                && FightStagePolicy.regularStage(from: result.stage ?? "", times: result.times) != nil
+            if result.kind == .regular || recordedRegularStage {
+                return "常规作战中断"
+            }
+            if result.kind == .annihilation, result.times > 0 { return "剿灭作战中断" }
+            return "作战中断"
+        }
+        if result.failurePhase == .navigation { return "选关中断" }
+        if result.failurePhase == .battlePreparation { return "开战准备中断" }
+        return "作战流程中断"
     }
 }
 
@@ -296,8 +418,12 @@ extension LogEntry {
     }
 
     var exceptionLine: ActivityResultLine {
-        if isCarriedForwardFight { return .init(title: "上次作战待核实，本次跳过") }
+        if isCarriedForwardFight { return .init(title: "本次跳过作战，上次结果未确认") }
         if let last = executedFightPhases?.last(where: { !$0.isResolved }) { return ActivityResultLine(last) }
+        if let result = fightResult, !result.isResolved, !accountResultMessage.hasPrefix("理智作战：") {
+            let line = ActivityResultLine(result)
+            if result.reason != nil || line.note != nil || line.drops != nil { return line }
+        }
         return .init(title: accountResultMessage, drops: recordedDropsSummary)
     }
 }
@@ -307,11 +433,12 @@ struct ActivityResultSummary {
     let notices: [LogEntry]
     let earlierFailuresByOutcome: [UUID: [LogEntry]]
 
-    var exceptions: [LogEntry] {
-        accounts.flatMap { account in
-            if account.outcomes.isEmpty { return account.lastEvent.isSettledPhaseEvent ? [] : [account.lastEvent] }
-            return account.outcomes.filter { !$0.isHandledTaskOutcome }
-        }
+    let generalEvents: [LogEntry]
+    let eventsByAccount: [ActivityAccountID: [LogEntry]]
+    var exceptions: [LogEntry] { accounts.flatMap(\.exceptions) }
+
+    var accountsInDisplayOrder: [ActivityAccountSummary] {
+        accounts.filter { eventsByAccount[$0.id] != nil } + accounts.filter { eventsByAccount[$0.id] == nil }
     }
 
     init(session: ActivitySession) {
@@ -345,6 +472,22 @@ struct ActivityResultSummary {
             return true
         }
         earlierFailuresByOutcome = earlierFailures
+
+        var accountEvents: [ActivityAccountID: [LogEntry]] = [:]
+        for account in accounts where !account.exceptions.isEmpty { accountEvents[account.id] = account.exceptions }
+        var other: [LogEntry] = []
+        if accounts.isEmpty, let last = session.entries.last, last.runSummary == nil || [.failed, .cancelled].contains(last.phase) {
+            other.append(last)
+        }
+        for entry in notices {
+            if let account = entry.accountID {
+                accountEvents[.init(client: entry.clientID, account: account), default: []].append(entry)
+            } else {
+                other.append(entry)
+            }
+        }
+        generalEvents = other
+        eventsByAccount = accountEvents
     }
 }
 
@@ -357,6 +500,8 @@ enum ActivitySearch {
             entry.message.localizedCaseInsensitiveContains(query)
                 || entry.details?.localizedCaseInsensitiveContains(query) == true
                 || entry.task?.title.localizedCaseInsensitiveContains(query) == true
+                || entry.fightResult?.stage?.localizedCaseInsensitiveContains(query) == true
+                || entry.executedFightPhases?.contains { $0.stage?.localizedCaseInsensitiveContains(query) == true } == true
                 || context(entry)?.localizedCaseInsensitiveContains(query) == true
         }
     }

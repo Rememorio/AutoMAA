@@ -20,82 +20,175 @@ struct ActivityPlanSnapshot {
     }
 }
 
-struct PlanActivityView: View {
+struct ActivityTaskRecordDetail: View {
     @EnvironmentObject private var model: AppModel
-    let planID: UUID
-    private var snapshot: ActivityPlanSnapshot {
-        ActivityPlanSnapshot(planID: planID,
-            sessions: ActivityHistory.sessions(from: model.activityEntries),
-            activePlanID: model.activePlanID, activeRunID: model.activeRunID,
-            isWorkflowRunning: model.isWorkflowRunning)
-    }
+    let target: PlanTaskRecordTarget
+    let sessions: [ActivitySession]
 
     var body: some View {
-        if let plan = model.configuration.plans.first(where: { $0.id == planID }) {
-            let activity = snapshot
-            if activity.isCurrent {
-                ActivityLiveLog(entries: activity.displayedSession?.entries ?? [])
-                    .id(model.activeRunID)
-                    .padding(16)
-            } else {
-                overview(plan: plan, progress: model.continuation(for: planID), latest: activity.displayedSession)
+        let plan = model.configuration.plans.first { $0.id == target.planID }
+        let round = model.executionState.currentRound(for: target.planID)
+        let current = plan != nil && round?.id == target.roundID
+        let evidence = ActivityTaskRecordEvidence(target: target, sessions: sessions)
+        let snapshot = current ? plan.map(taskStatuses) : nil
+        let progress = current && snapshot?.isPreparingRound == false ? continuation : nil
+        let accounts = progress != nil ? snapshot?.accounts(for: target.task) ?? [] : []
+        let recovery = Dictionary((progress?.fightRecoveryItems ?? []).map { ($0.step, $0) }, uniquingKeysWith: { first, _ in first })
+        let pending = Dictionary((progress?.pendingItems ?? []).map { ($0.step, $0) }, uniquingKeysWith: { first, _ in first })
+        let rows = recordRows(accounts: accounts, evidence: evidence, recovery: recovery, pending: pending)
+        let date = current ? round?.startedAt ?? evidence.startedAt : evidence.startedAt
+
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(target.task.title).font(.headline).accessibilityAddTraits(.isHeader)
+                Text([plan?.displayName ?? "已移除的方案", date.map { $0.formatted(date: .abbreviated, time: .shortened) }]
+                    .compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
             }
-        } else {
-            ActivityEmptyState(title: "方案已被移除", symbol: "tray", detail: "历史结果仍可在运行记录中查看。")
+            .padding(16)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if rows.isEmpty {
+                        Text("这轮没有这项任务的账号记录").font(.callout).foregroundStyle(.secondary)
+                    }
+                    ForEach(rows, id: \.step) { row in
+                        accountRow(row).padding(.vertical, 8)
+                        if row.step != rows.last?.step { Divider() }
+                    }
+
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16).padding(.vertical, 8)
+            }
         }
     }
 
-    private func overview(plan: AutomationPlan, progress: PlanContinuation, latest: ActivitySession?) -> some View {
-        let runState = model.planRunState(planID: plan.id)
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if progress.hasPendingWork {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("本轮剩余").font(.headline).accessibilityAddTraits(.isHeader)
-                        Spacer(minLength: 8)
-                        if runState == .configurationIncomplete {
-                            ActionTextButton(title: "检查配置", symbol: "exclamationmark.circle") {
-                                model.readinessRequest = .init(id: planID)
-                            }
-                        }
+    private func taskStatuses(_ plan: AutomationPlan) -> PlanTaskStatusSnapshot {
+        guard target.roundID == nil else { return model.taskStatuses(for: plan) }
+        return PlanTaskStatusSnapshot(plan: plan, clients: model.configuration.clients, state: model.executionState,
+            entries: [], weeklyAnnihilation: model.weeklyAnnihilation, now: model.currentDate)
+    }
+
+    private var continuation: PlanContinuation {
+        guard target.roundID == nil else { return model.continuation(for: target.planID, roundID: target.roundID) }
+        return PlanContinuation(configuration: model.configuration, planID: target.planID, state: model.executionState,
+            history: [], weeklyAnnihilation: model.weeklyAnnihilation, stageMemory: model.fightStageMemory, now: model.currentDate)
+    }
+
+    private struct Row {
+        let step: WorkflowStep
+        let account: PlanTaskStatusSnapshot.Account?
+        let event: ActivityTaskRecordEvidence.Event?
+        let recovery: FightRecoveryItem?
+        let pending: PendingWorkflowItem?
+        var order: Int {
+            if let account, !account.expired || account.status == .running || recovery?.canConfirmWeeklyCompletion == true {
+                return account.displayOrder(recovery: recovery, pending: pending)
+            }
+            return event?.entry.isHandledTaskOutcome == true ? 4 : 2
+        }
+    }
+
+    private func recordRows(accounts: [PlanTaskStatusSnapshot.Account], evidence: ActivityTaskRecordEvidence,
+                            recovery: [WorkflowStep: FightRecoveryItem], pending: [WorkflowStep: PendingWorkflowItem]) -> [Row] {
+        var included = Set<WorkflowStep>()
+        var rows = accounts.compactMap { account -> Row? in
+            let step = account.step
+            let item = recovery[step]
+            let event = evidence.events[step]
+            if account.expired && account.status != .running && item?.canConfirmWeeklyCompletion != true && event == nil { return nil }
+            included.insert(step)
+            return Row(step: step, account: account, event: event, recovery: item, pending: pending[step])
+        }
+        for (step, event) in evidence.events.sorted(by: { $0.key.key < $1.key.key }) where !included.contains(step) {
+            rows.append(Row(step: step, account: nil, event: event, recovery: nil, pending: nil))
+        }
+        return rows.sorted {
+            if $0.step == target.focusedStep { return $1.step != target.focusedStep }
+            if $1.step == target.focusedStep { return false }
+            return $0.order < $1.order
+        }
+    }
+
+    private func accountRow(_ row: Row) -> some View {
+        let account = row.account
+        let name = row.event.flatMap { ActivityRecordPresentation.accountName($0.entry, clients: model.configuration.clients) }
+            ?? model.pendingWorkContext(row.step)
+        let current = account?.expired == false || account?.status == .running
+        let status = current ? account?.label(recovery: row.recovery, pending: row.pending) : row.event?.archivedStatus
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(name).font(.callout.weight(.medium))
+                Spacer(minLength: 4)
+                if let status {
+                    Text(status).font(.caption).foregroundStyle(current ? account?.statusColor(recovery: row.recovery) ?? .secondary : .secondary)
+                }
+                if let event = row.event {
+                    Button {
+                        model.showActivityLog(sessionID: event.sessionID, entryID: event.entry.id)
+                    } label: {
+                        Image(systemName: "text.magnifyingglass").frame(width: 22, height: 22)
                     }
-                    PendingWorkList(items: progress.resumableRoundID == nil ? [] : progress.pendingItems,
-                                    recovery: progress.fightRecoveryItems)
-                    if progress.hasExpiredScope, progress.resumableRoundID != nil {
-                        Text("仅续跑仍在当前游戏日的账号。").font(.caption).foregroundStyle(.secondary)
-                    }
-                    if let latest {
-                        Divider()
-                        let date = latest.startedAt.formatted(.dateTime.year().month().day().hour().minute())
-                        ActionTextButton(title: "最近运行 · \(date)", symbol: "clock.arrow.circlepath",
-                                         help: "在运行记录中查看该次结果和日志") { openRecord(latest) }
-                    }
-                } else {
-                    PlanRoundSummary(progress: progress, runState: runState)
-                    if !progress.hasStarted, model.isPlanScheduleCurrent(plan),
-                       let next = PlanScheduleFormatter.nextRunLabel(plan.schedule) {
-                        Text("下次 \(next)").font(.caption).foregroundStyle(.secondary)
-                    }
-                    if let latest {
-                        Divider()
-                        ActivityRecordHeader(session: latest, title: "最近运行") { openRecord(latest) }
-                        ActivitySessionContents(session: latest).id(latest.id)
-                    }
+                    .buttonStyle(.borderless).accessibilityLabel("查看\(name)这次运行的日志").help("定位到这次运行的完整日志")
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
+            if account?.status != .running {
+                if let item = row.recovery {
+                    if current && item.belongsToCurrentDay {
+                        FightRecoveryRow(item: item, context: name, showsResumeGuidance: false)
+                    } else if item.canConfirmWeeklyCompletion {
+                        WeeklyRewardAction(item: item, context: name)
+                    }
+                } else if current, let pending = row.pending,
+                          pending.reason != nil || pending.lastFailure != nil || pending.targets == [.weeklyAnnihilation] {
+                    if let detail = pending.detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                } else if !current, let event = row.event, !event.entry.isHandledTaskOutcome {
+                    Text(event.entry.exceptionLine.title).font(.caption).foregroundStyle(.secondary)
+                }
+                if current, let account, (row.recovery != nil || row.pending != nil), !account.settledPhases.isEmpty {
+                    Text(account.settledPhases.map { ActivityResultLine($0).title }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
         }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+extension PlanTaskStatusSnapshot.Account {
+    fileprivate func displayOrder(recovery: FightRecoveryItem?, pending: PendingWorkflowItem?) -> Int {
+        if recovery?.canConfirmWeeklyCompletion == true || recovery?.result.reason == .missingRegularTarget { return 0 }
+        if status == .running { return 1 }
+        if recovery != nil || status == .failure || status == .attention { return 2 }
+        return pending != nil ? 3 : 4
     }
 
-    private func openRecord(_ session: ActivitySession) {
-        if let runID = session.runID {
-            model.showActivity(runID: runID)
-        } else {
-            model.activitySearch = ""
-            model.activityFilter = .all
-            model.activitySelection = .session(session.id)
-            model.selection = .activity
+    fileprivate func statusColor(recovery: FightRecoveryItem?) -> Color {
+        if status == .running { return .primary }
+        if status == .failure { return ActivityOutcome.failed.color }
+        if recovery != nil || status == .attention { return ActivityOutcome.awaitingReview.color }
+        return .secondary
+    }
+
+    func label(recovery: FightRecoveryItem?, pending: PendingWorkflowItem?) -> String {
+        if status == .running { return "正在执行" }
+        if let recovery { return recovery.title }
+        if expired { return "本轮游戏日已结束" }
+        if pending?.targets == [.weeklyAnnihilation] { return "本周剿灭未完成" }
+        if fightResult?.status == .manuallyHandled { return "这次已跳过" }
+        if pending == nil, let fightResult, fightResult.status == .unnecessary {
+            return fightResult.reason?.recordedTitle ?? "无需作战"
+        }
+        switch status {
+        case .running: return "正在执行"
+        case .success: return "已完成"
+        case .partial: return "部分完成"
+        case .skipped: return "这次已跳过"
+        case .failure: return "失败"
+        case .cancelled: return "已停止"
+        case .attention: return "需要处理"
+        case .none: return "尚未执行"
         }
     }
 }
@@ -103,6 +196,7 @@ struct PlanActivityView: View {
 struct ActivityCurrentRunView: View {
     @EnvironmentObject private var model: AppModel
     var title = "后台运行"
+    var navigation: ActivityNavigationRequest?
 
     private var session: ActivitySession? {
         guard model.isWorkflowRunning, let runID = model.activeRunID else { return nil }
@@ -129,7 +223,7 @@ struct ActivityCurrentRunView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(20)
             Divider()
-            ActivityLiveLog(entries: session?.entries ?? [])
+            ActivityLiveLog(entries: session?.entries ?? [], navigation: session?.id == navigation?.sessionID ? navigation : nil)
                 .id(model.activeRunID)
                 .padding(20)
         }

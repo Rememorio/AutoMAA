@@ -6,25 +6,29 @@ import Testing
 
 @Suite("Activity workspace")
 struct ActivityWorkspaceTests {
-    @Test("opening a plan's current round preserves the selected historical record and its filters")
+    @Test("a task record deep link clears incompatible history filters and preserves plan settings selection")
     @MainActor
     func pendingWorkNavigationReplacesHistoricalSelection() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "automaa-activity-navigation-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let model = makeModel(root: root)
-        let planID = try #require(model.configuration.plans.last?.id)
+        let plan = try #require(model.configuration.plans.last)
+        let planID = plan.id
+        model.planWorkspaceSelections[planID] = .init(plan: plan)
+        model.planWorkspaceSelections[planID]?.showSettings(for: .award)
         model.activitySelection = .session("previous-record")
         model.activitySearch = "保留的搜索"
         model.activityFilter = .failed
+        model.activityRecordSection = .process
+        model.activityOnlyWarnings = true
 
-        model.showPlanActivity(planID)
+        model.showTaskRecord(for: planID, task: .fight)
 
-        #expect(model.selection == .plan(planID))
-        #expect(model.planActivityRequest == planID)
-        #expect(model.activitySelection == .session("previous-record"))
-        #expect(model.currentPlanID == planID)
-        #expect(model.activitySearch == "保留的搜索")
-        #expect(model.activityFilter == .failed)
+        #expect(model.selection == .activity)
+        #expect(model.planWorkspaceSelections[planID]?.task == .award)
+        #expect(model.activitySelection == .task(.init(planID: planID, roundID: nil, task: .fight, focusedStep: nil)))
+        #expect(model.activitySearch.isEmpty)
+        #expect(model.activityFilter == .all)
         #expect(model.activityNavigationRequest == nil)
     }
 
@@ -134,11 +138,14 @@ struct ActivityWorkspaceTests {
             Issue.record("应前往待补跑方案的运行概况")
             return
         }
-        model.showPlanActivity(owner)
+        model.showTaskRecord(for: owner)
         #expect(!model.isWorkflowRunning)
         #expect(model.fightRecoveryDestination == nil)
-        #expect(model.selection == .plan(plan.id))
-        #expect(model.planActivityRequest == plan.id)
+        let roundID = state.currentRound(for: owner)?.id
+        #expect(model.selection == .activity)
+        #expect(model.activitySelection == .task(.init(planID: owner, roundID: roundID, task: .fight, focusedStep: nil)))
+        model.showTaskRecord(for: owner, focusing: steps[1])
+        #expect(model.activitySelection == .task(.init(planID: owner, roundID: roundID, task: .fight, focusedStep: steps[1])))
     }
 
     @Test("supplying a missing stage turns the prompt into ordinary resumable work")
@@ -203,9 +210,53 @@ struct ActivityWorkspaceTests {
 
         #expect(model.fightRecoveryDestination == nil)
         #expect(model.selection == .plan(plan.id))
-        #expect(model.fightSettingsPlanID == plan.id)
+        let workspace = try #require(model.planWorkspaceSelections[plan.id])
+        #expect(workspace.task == .fight)
         model.configuration.plans[0].fight.stage = "1-7"
         #expect(model.continuation(for: plan.id).fightRecoveryItems.isEmpty)
+    }
+
+    @Test("marking a weekly reward remains separate from choosing the same account's missing regular stage")
+    @MainActor
+    func rewardConfirmationAndStageRepairHaveSeparateDestinations() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "automaa-weekly-with-stage-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = makeModel(root: root)
+        model.configuration.plans[0].fight.usesCustomSettings = true
+        model.configuration.plans[0].fight.weeklyAnnihilation.enabled = true
+        model.configuration.plans[0].fight.stageStrategy = .rememberedRegular
+        model.configuration.plans[0].fight.fallbackStage = ""
+        let plan = model.configuration.plans[0], client = model.configuration.clients[0]
+        let step = WorkflowStep(planID: plan.id, clientID: client.id, accountID: client.accounts[0].id, task: .fight)
+        let now = Date()
+        var state = ExecutionState().forGameDays(of: [client], at: now)
+        state.startRound(for: plan.id, at: now)
+        let missing = FightResult(status: .failed, reason: .missingRegularTarget, kind: .regular)
+        var progress = FightProgress(regularStage: "")
+        progress.regular = missing
+        state.fightProgress = [step.key: progress]
+        state.record(missing, for: step.key, at: now)
+        try ExecutionStateStore(directories: model.directories).save(state)
+        var weekly = WeeklyAnnihilationState()
+        weekly.record(.init(status: .unnecessary, reason: .navigationUnavailable, kind: .annihilation),
+            client: client, accountID: step.accountID, weekStart: GameWeek(client: client.kind, at: now).start)
+        try WeeklyAnnihilationStore(directories: model.directories).save(weekly)
+        model.reloadActivityHistory()
+
+        let item = try #require(model.continuation(for: plan.id).weeklyRewardItems.first)
+        #expect(item.title == "还没有常规关卡")
+        model.reviewFight(item)
+        guard case .stage = model.fightRecoveryDestination else { Issue.record("应打开关卡选择"); return }
+        model.reviewFight(item, weeklyReward: true)
+        guard case .weeklyReward = model.fightRecoveryDestination else {
+            Issue.record("应打开周奖励确认")
+            return
+        }
+        model.confirmWeeklyAnnihilation(item)
+        let updated = model.continuation(for: plan.id)
+        #expect(updated.weeklyRewardItems.isEmpty)
+        #expect(updated.fightRecoveryItems.first?.result.reason == .missingRegularTarget)
+        #expect(!model.isWorkflowRunning)
     }
 
     @Test("the plan inspector uses the matching active run instead of newer foreign history")

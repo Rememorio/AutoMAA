@@ -1,4 +1,4 @@
-import AutoMAAKit
+@testable import AutoMAAKit
 import Foundation
 import Testing
 @testable import AutoMAA
@@ -16,14 +16,19 @@ struct DashboardPlanStatusTests {
         }
     }
 
-    @Test("unconfirmed results stay actionable even when configuration needs repair")
-    func unconfirmedResultsRemainVisible() {
+    @Test("interrupted regular work remains a retry even when configuration needs repair")
+    func interruptedResultsRemainVisible() {
         var progress = emptyProgress()
         progress.hasStarted = true
         progress.resolved = 3
         progress.unconfirmed = 1
+        let item = FightRecoveryItem(step: .init(planID: UUID(), clientID: UUID(), accountID: UUID(), task: .fight),
+            result: .init(status: .unconfirmed, stage: "1-7", reason: .interruptedBattle, kind: .regular),
+            roundID: UUID(), clientKind: .yoStarJP, gameDayStart: Date(), weeklyAttempt: nil,
+            canConfirmWeeklyCompletion: false, retryStage: "1-7", canHandleRegularWithoutRetry: true)
+        progress.fightRecoveryItems = [item]
         let status = DashboardPlanStatus.resolve(runState: .configurationIncomplete, progress: progress, readiness: ready)
-        #expect(status.title == "1 项结果待确认")
+        #expect(status.title == "上次中途停止")
         #expect(status.destination == .activity)
         #expect(status.tone == .attention)
         let running = DashboardPlanStatus.resolve(runState: .running, progress: progress, readiness: ready)

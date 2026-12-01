@@ -33,9 +33,9 @@ struct WorkspaceRunControlsTests {
         model.reloadActivityHistory()
         chrome.setRunControls(model: model)
         #expect(WorkspaceRunControlState(model: model).canStop)
-        #expect(!WorkspaceRunControlState(model: model).canRestart)
+        #expect(!WorkspaceRunControlState(model: model).canResume)
         #expect(chrome.itemIdentifiers.contains(WorkspaceChromeController.runID))
-        #expect(chrome.itemIdentifiers.contains(WorkspaceChromeController.restartID))
+        #expect(chrome.itemIdentifiers.contains(WorkspaceChromeController.resumeID))
         #expect(!chrome.itemIdentifiers.contains(WorkspaceChromeController.stopID))
         model.cancelRun()
         chrome.setRunControls(model: model)
@@ -63,7 +63,7 @@ struct WorkspaceRunControlsTests {
         #expect(!model.isWorkflowRunning)
     }
 
-    @Test("plan playback resumes unfinished work and history has no run command")
+    @Test("play starts fresh, resume keeps its displayed round and history has no run commands")
     func continuationHelpMatchesAcrossPages() throws {
         let fixture = makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
@@ -76,33 +76,85 @@ struct WorkspaceRunControlsTests {
         model.reloadActivityHistory()
         model.selection = .plan(fixture.plan.id)
         let settings = WorkspaceRunControlState(model: model)
-        #expect(model.commandRunRequest == .resume(roundID: round.id))
+        #expect(model.resumeTarget == .init(planID: fixture.plan.id, roundID: round.id))
         model.selection = .activity
         model.activitySelection = .plan(fixture.plan.id)
         let today = WorkspaceRunControlState(model: model)
         #expect(settings.canStart)
-        #expect(settings.canRestart)
-        #expect(!today.canRestart)
+        #expect(settings.canResume)
+        #expect(!today.canResume)
         #expect(!today.canStart)
         #expect(today.presentation == .hidden)
-        #expect(model.commandRunRequest == nil)
-        #expect(settings.startHelp.contains("补跑未完成"))
+        #expect(!model.canStartSelectedPlan)
+        #expect(settings.startHelp.hasPrefix("开始"))
 
         model.selection = .overview
         let overview = WorkspaceRunControlState(model: model)
         #expect(overview.presentation == .plan)
         #expect(overview.startHelp == settings.startHelp)
-        #expect(overview.canRestart)
+        #expect(overview.canResume)
         let (window, chrome, group) = try makeHost(model)
         defer { window.contentViewController = nil }
-        let restart = try #require(chrome.toolbar.items.first { $0.itemIdentifier == WorkspaceChromeController.restartID })
-        #expect(restart.isEnabled && restart.isBordered)
-        #expect(!group.subitems.contains { $0 === restart })
-        #expect(restart.toolTip?.contains(fixture.plan.displayName) == true)
-        #expect(NSApp.sendAction(try #require(restart.action), to: restart.target, from: restart))
-        let prompt = try #require(model.restartPrompt)
-        #expect(prompt.roundID == round.id && prompt.planID == fixture.plan.id)
+        let resume = try #require(chrome.toolbar.items.first { $0.itemIdentifier == WorkspaceChromeController.resumeID })
+        #expect(resume.isEnabled && resume.isBordered)
+        #expect(!group.subitems.contains { $0 === resume })
+        #expect(resume.toolTip?.contains(fixture.plan.displayName) == true)
+        // A scheduled start can replace the displayed round before the toolbar receives its click.
+        let newer = state.startRound(for: fixture.plan.id, at: Date())
+        try ExecutionStateStore(directories: model.directories).save(state)
+        #expect(NSApp.sendAction(try #require(resume.action), to: resume.target, from: resume))
+        #expect(model.executionState.currentRound(for: fixture.plan.id)?.id == newer.id)
+        #expect(model.fightRecoveryDestination == nil)
         #expect(!model.isWorkflowRunning)
+    }
+
+    @Test("play starts immediately even when the last fight still needs a choice", arguments: [false, true])
+    func playStartsDespiteUncertainFight(expired: Bool) async throws {
+        let fixture = makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let model = fixture.model
+        let date = Date().addingTimeInterval(expired ? -86_400 : 0)
+        var state = ExecutionState().forGameDays(of: model.configuration.clients, at: date)
+        let round = state.startRound(for: fixture.plan.id, at: date)
+        state.record(.init(status: .unconfirmed, reason: .interruptedBattle), for: fixture.step.key, at: date)
+        try ExecutionStateStore(directories: model.directories).save(state)
+        model.reloadActivityHistory()
+        #expect(model.resumeTarget?.roundID == (expired ? nil : round.id))
+        #expect(model.canStartSelectedPlan)
+        model.runSelectedPlan()
+        #expect(model.isRunning)
+        #expect(model.fightRecoveryDestination == nil)
+        model.cancelRun()
+        for _ in 0..<500 where model.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!model.isRunning)
+    }
+
+    @Test("continue only asks when all remaining work could repeat an earlier battle")
+    func choiceAfterSafeWork() throws {
+        let fixture = makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let model = fixture.model
+        model.configuration.plans[0].fight.usesCustomSettings = true
+        model.configuration.plans[0].fight.times = 8
+        var state = ExecutionState(dateKey: ExecutionStateStore.todayKey)
+        state.startRound(for: fixture.plan.id, at: Date())
+        var result = FightResult(status: .unconfirmed, stage: "1-7", times: 6, reason: .interruptedBattle, kind: .regular)
+        result.interruptedBatchSize = 1
+        for finished in [6, 7] {
+            result.times = finished
+            var phase = FightProgress(regularStage: "1-7")
+            phase.regular = result
+            state.fightProgress = [fixture.step.key: phase]
+            state.record(result, for: fixture.step.key)
+            try ExecutionStateStore(directories: model.directories).save(state)
+            model.reloadActivityHistory()
+            let progress = model.continuation(for: fixture.plan.id)
+            #expect(progress.retryDecisionItems.count == 1)
+            #expect(progress.needsChoiceToContinue == (finished == 7))
+        }
+        model.configuration.plans[0].stepOrder = [.fight, .recruit]
+        model.configuration.plans[0].recruit.enabled = true
+        #expect(!model.continuation(for: fixture.plan.id).needsChoiceToContinue)
     }
 
     @Test("a bounded interrupted batch can be omitted directly from the play decision without launching")
@@ -121,21 +173,21 @@ struct WorkspaceRunControlsTests {
         state.record(result, for: fixture.step.key)
         try ExecutionStateStore(directories: model.directories).save(state)
         model.reloadActivityHistory()
-        #expect(model.commandRunRequest == .resume(roundID: round.id))
-        #expect(WorkspaceRunControlState(model: model).startLabel.contains("补跑未完成"))
-        model.runSelectedPlan()
+        #expect(model.resumeTarget == .init(planID: fixture.plan.id, roundID: round.id))
+        #expect(WorkspaceRunControlState(model: model).startLabel.hasPrefix("开始"))
+        model.resume(try #require(model.resumeTarget))
         guard case let .supplement(review) = model.fightRecoveryDestination else {
             Issue.record("数量不明的作战应在启动前选择")
             return
         }
         let item = try #require(review.items.first)
         #expect(review.roundID == round.id)
-        #expect(item.fightSummary.contains("已确认 3 次"))
+        #expect(item.fightSummary == "1-7 · 已记录 3 次")
         #expect(!model.isWorkflowRunning)
         model.omitFromRetryReview(item, review: review)
         #expect(model.fightRecoveryDestination == nil)
         #expect(model.continuation(for: fixture.plan.id).manuallyHandled == 1)
-        #expect(model.commandRunRequest == .newRound)
+        #expect(model.canStartSelectedPlan && model.resumeTarget == nil)
         #expect(!model.isWorkflowRunning)
         model.runPlan(fixture.plan.id, request: .resume(roundID: round.id), decision: review, includedSteps: [fixture.step])
         #expect(!model.isWorkflowRunning)
@@ -202,7 +254,7 @@ struct WorkspaceRunControlsTests {
         #expect(model.continuation(for: fixture.plan.id).pending == 0)
         #expect(!stop.isEnabled)
         #expect(play.isEnabled)
-        #expect(play.toolTip?.contains("开启新一轮") == true)
+        #expect(play.toolTip?.contains("所有已启用的任务") == true)
         try expectFixedControls(group, stop: stop, play: play, window: window, frames: initialFrames, images: images)
         #expect(window.frame == windowFrame)
     }
@@ -225,15 +277,10 @@ struct WorkspaceRunControlsTests {
         try ExecutionStateStore(directories: model.directories).save(state)
         model.reloadActivityHistory()
         refresh(chrome, model: model, window: window)
-        #expect(model.continuation(for: fixture.plan.id).unconfirmed == 1)
-        #expect(!play.isEnabled)
-        #expect(model.continuation(for: fixture.plan.id).fightRecoveryItems.first?.step == fixture.step)
-        #expect(model.commandRunRequest == nil)
+        #expect(play.isEnabled)
+        #expect(model.canStartSelectedPlan)
+        #expect(model.resumeTarget == nil)
         try expectFixedControls(group, stop: stop, play: play, window: window, frames: initialFrames, images: images)
-        group.selectedIndex = 1
-        _ = NSApp.sendAction(action, to: group.target, from: group)
-        #expect(model.selection == .plan(fixture.plan.id))
-        #expect(!model.isWorkflowRunning)
 
         model.configuration.cliPath = fixture.root.appending(path: "missing-maa").path
         #expect(model.planRunState(planID: fixture.plan.id) == .configurationIncomplete)
@@ -249,7 +296,7 @@ struct WorkspaceRunControlsTests {
         model.selection = .overview
         refresh(chrome, model: model, window: window)
         #expect(chrome.toolbar.items.contains { $0 === group })
-        #expect(!WorkspaceRunControlState(model: model).canRestart)
+        #expect(!WorkspaceRunControlState(model: model).canResume)
         for selection: SidebarSelection in [.clients, .activity] {
             model.selection = selection
             refresh(chrome, model: model, window: window)

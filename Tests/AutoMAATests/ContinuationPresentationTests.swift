@@ -59,56 +59,6 @@ struct ContinuationPresentationTests {
         #expect(groups.map { $0.recovery.map(\.step) } == [[fight], []])
     }
 
-    @Test("today summaries distinguish runnable work from review, blocked and empty states")
-    func summaryGuidanceRespectsScope() {
-        var progress = PlanContinuation(configuration: .defaults, planID: UUID(),
-            state: .init(dateKey: "2000-01-01"), history: [])
-        let empty = PlanRoundSummaryPresentation(progress: progress, runState: .ready)
-        #expect(empty.title == "暂无可执行任务")
-        #expect(!empty.needsAttention)
-
-        progress.pending = 15
-        let fresh = PlanRoundSummaryPresentation(progress: progress, runState: .ready)
-        #expect(fresh.title == "今日尚未运行")
-
-        progress.hasStarted = true
-        progress.pending = 5
-        progress.resolved = 10
-        progress.roundsToday = 2
-        let partial = PlanRoundSummaryPresentation(progress: progress, runState: .ready)
-        #expect(partial.title == "部分完成")
-        #expect(partial.scope == "已处理 10/15 项")
-        #expect(partial.rounds == "今日已运行 2 轮")
-        #expect(partial.remaining == "剩余 5 项")
-        #expect(partial.needsAttention)
-
-        progress.pending = 4
-        progress.unconfirmed = 1
-        let review = PlanRoundSummaryPresentation(progress: progress, runState: .ready)
-        #expect(review.scope == partial.scope)
-        #expect(review.remaining == "剩余 4 项")
-        #expect(review.review == "1 项待核实")
-        progress.pending = 0
-        let onlyReview = PlanRoundSummaryPresentation(progress: progress, runState: .ready)
-        #expect(onlyReview.title == "结果待核实")
-        #expect(onlyReview.remaining == nil)
-    }
-
-    @Test("today summaries retain manual handling instead of describing it as automatic completion")
-    func summaryManualHandling() {
-        var progress = PlanContinuation(configuration: .defaults, planID: UUID(),
-            state: .init(dateKey: "2000-01-01"), history: [])
-        progress.hasStarted = true
-        progress.resolved = 1
-        progress.manuallyHandled = 1
-        progress.pending = 1
-        #expect(PlanRoundSummaryPresentation(progress: progress, runState: .ready).title == "部分处理")
-        progress.pending = 0
-        let handled = PlanRoundSummaryPresentation(progress: progress, runState: .ready)
-        #expect(handled.title == "本轮已处理")
-        #expect(!handled.needsAttention)
-    }
-
     @Test("confirming a regular fight keeps the diagnostic without adding a run")
     @MainActor
     func confirmingWithoutRetryPreservesHistory() throws {
@@ -137,6 +87,11 @@ struct ContinuationPresentationTests {
         model.configuration = AppConfiguration(cliPath: "/usr/bin/true", clients: [client], plans: [plan])
         model.reloadActivityHistory()
         let item = try #require(model.continuation(for: plan.id).fightRecoveryItems.first)
+        #expect(item.title == "上次中途停止")
+        #expect(!item.canConfirmWeeklyCompletion)
+        #expect(model.continuation(for: plan.id).supplementGuidance?.contains("继续上次") == true)
+        model.reviewFight(item, weeklyReward: true)
+        #expect(model.fightRecoveryDestination == nil)
         model.handleRegularFightWithoutRetry(item)
 
         let logs = HistoryStore(directories: directories).load()
@@ -184,8 +139,7 @@ struct ContinuationPresentationTests {
         try WeeklyAnnihilationStore(directories: directories).save(weekly)
         model.configuration = AppConfiguration(cliPath: "/usr/bin/true", clients: [client], plans: [plan])
         model.reloadActivityHistory()
-        #expect(model.runTitle(for: plan.id) == "补跑未完成")
-        #expect(model.runTitle(for: plan.id, request: .resume(roundID: round.id)) == "补跑未完成")
+        #expect(model.continuation(for: plan.id).resumableRoundID == round.id)
         #expect(model.continuation(for: plan.id).pending == 1)
         #expect(model.continuation(for: plan.id).unconfirmed == 0)
         let pending = try #require(model.continuation(for: plan.id).pendingItems.first)
@@ -203,7 +157,7 @@ struct ContinuationPresentationTests {
         state.fightProgress?[step.key]?.regular = .init(status: .unconfirmed, reason: .interruptedBattle)
         try ExecutionStateStore(directories: directories).save(state)
         model.reloadActivityHistory()
-        #expect(model.runTitle(for: plan.id, request: .resume(roundID: round.id)) == "补跑未完成")
+        #expect(model.continuation(for: plan.id).resumableRoundID == round.id)
         #expect(model.continuation(for: plan.id).pendingItems.map(\.step.task) == [.award])
         #expect(model.continuation(for: plan.id).fightRecoveryItems.map(\.step) == [step])
     }

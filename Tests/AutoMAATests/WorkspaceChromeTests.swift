@@ -322,9 +322,9 @@ struct WorkspaceChromeTests {
                         let lastAction = try #require(actionFrames.last)
                         let stop = window.convertFromScreen(try actionFrame("安全停止", in: window))
                         let play = window.convertFromScreen(try playFrame(in: window))
-                        let restart = window.convertFromScreen(try actionFrame("重新开始一轮", in: window))
+                        let resume = window.convertFromScreen(try actionFrame("继续上次", in: window))
                         #expect(stop.maxX <= play.minX, Comment(rawValue: context))
-                        #expect(play.maxX <= restart.minX && restart.maxX < width, Comment(rawValue: context))
+                        #expect(play.maxX <= resume.minX && resume.maxX < width, Comment(rawValue: context))
                         if let detail {
                             let middle = try #require(detail.splitViewItems.first?.viewController.view)
                             let divider = detail.splitView.convert(NSPoint(x: middle.frame.maxX + detail.splitView.dividerThickness / 2, y: 0), to: nil).x
@@ -333,7 +333,7 @@ struct WorkspaceChromeTests {
                             #expect(leftGap >= -0.5 && leftGap <= 28, Comment(rawValue: "\(context), action gap=\(leftGap)"))
                             #expect(rightGap >= -0.5 && rightGap <= 28, Comment(rawValue: "\(context), run gap=\(rightGap)"))
                             let settings = window.convertFromScreen(try actionFrame("任务设置", in: window))
-                            #expect(settings.minX >= restart.maxX - 0.5 && settings.minX - restart.maxX <= 28, Comment(rawValue: context))
+                            #expect(settings.minX >= resume.maxX - 0.5 && settings.minX - resume.maxX <= 28, Comment(rawValue: context))
                             #expect(chrome.toolbar.items.contains { $0.itemIdentifier == WorkspaceChromeController.titleID } == !collapsed)
                         } else {
                             let title = try #require(chrome.toolbar.items.first { $0.itemIdentifier == WorkspaceChromeController.titleID }?.view)

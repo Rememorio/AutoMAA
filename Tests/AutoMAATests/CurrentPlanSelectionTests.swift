@@ -5,6 +5,22 @@ import Testing
 
 @Suite("Current plan selection")
 struct CurrentPlanSelectionTests {
+    @Test("startup restores an available plan and keeps onboarding accessible for an empty workspace")
+    func startupSelection() throws {
+        var configuration = AppConfiguration(cliPath: "/usr/bin/true", clients: [])
+        let first = try #require(configuration.plans.first?.id)
+        let last = try #require(configuration.plans.last?.id)
+        #expect(SidebarSelection.initial(in: configuration, preferredPlanID: last) == .overview)
+        configuration.clients = [.init(name: "示例", kind: .yoStarJP, appPath: "",
+                                       address: "127.0.0.1:59411", profileName: "example",
+                                       bundleIdentifier: "org.example.client", accounts: [])]
+        #expect(SidebarSelection.initial(in: configuration, preferredPlanID: last) == .plan(last))
+        #expect(SidebarSelection.initial(in: configuration, preferredPlanID: UUID()) == .plan(first))
+        #expect(SidebarSelection.initial(in: configuration, preferredPlanID: nil) == .plan(first))
+        configuration.plans = []
+        #expect(SidebarSelection.initial(in: configuration, preferredPlanID: last) == .overview)
+    }
+
     @Test("returning to overview preserves the plan chosen for editing")
     @MainActor
     func navigationPreservesCurrentPlan() throws {
@@ -20,6 +36,27 @@ struct CurrentPlanSelectionTests {
         model.selection = .overview
         #expect(model.currentPlanID == completeID)
         #expect(model.currentPlan?.id == completeID)
+    }
+
+    @Test("relaunch restores the last plan within the same data directory")
+    @MainActor
+    func relaunchRestoresLastPlan() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ConfigurationStore(directories: AppDirectories(root: root))
+        _ = try store.load()
+        let configuration = AppConfiguration(cliPath: "/usr/bin/true", clients: [
+            .init(name: "示例", kind: .yoStarJP, appPath: "", address: "127.0.0.1:59411",
+                  profileName: "example", bundleIdentifier: "org.example.client", accounts: [])
+        ])
+        try store.save(configuration)
+        let first = try #require(configuration.plans.first?.id)
+        let last = try #require(configuration.plans.last?.id)
+        let model = makeModel(root: root)
+        #expect(model.selection == .plan(first))
+        model.selection = .plan(last)
+        model.selection = .clients
+        #expect(makeModel(root: root).selection == .plan(last))
     }
 
     @Test("the current plan picker does not change navigation")

@@ -8,33 +8,38 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 9) {
-                BrandLogo().frame(width: 28, height: 28)
-                Text("AutoMAA").font(.headline)
-                Spacer()
+            Button { model.selection = .overview } label: {
+                HStack(spacing: 9) {
+                    BrandLogo().frame(width: 28, height: 28)
+                    Text("AutoMAA").font(.headline)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .help("今日总览")
+            .accessibilityLabel("今日总览")
+            .accessibilityAddTraits(model.selection == .overview ? .isSelected : [])
             .padding(.horizontal, 14).padding(.vertical, 10)
             List(selection: $model.selection) {
-                Label("今日总览", systemImage: "square.grid.2x2")
-                    .tag(SidebarSelection.overview)
                 planHeader
                     .padding(.top, 6)
                     .selectionDisabled()
                     .listRowBackground(Color.clear)
                 ForEach(model.configuration.plans) { plan in
-                        HStack(spacing: 8) {
-                            Image(systemName: "checklist").foregroundStyle(Color.maaAccent)
-                                .accessibilityHidden(true)
-                            Text(plan.displayName).lineLimit(1).help(plan.displayName)
-                            Spacer(minLength: 2)
-                            if plan.schedule.enabled {
-                                Image(systemName: model.isPlanScheduleCurrent(plan) ? "clock" : "clock.badge.exclamationmark")
-                                    .font(.caption2)
-                                    .foregroundStyle(model.isPlanScheduleCurrent(plan) ? Color.secondary : .orange)
-                                    .help(PlanScheduleFormatter.summary(plan.schedule))
-                            }
+                    HStack(spacing: 8) {
+                        Image(systemName: "checklist").foregroundStyle(Color.maaAccent)
+                            .accessibilityHidden(true)
+                        Text(plan.displayName).lineLimit(1).help(plan.displayName)
+                        Spacer(minLength: 2)
+                        if plan.schedule.enabled {
+                            Image(systemName: model.isPlanScheduleCurrent(plan) ? "clock" : "clock.badge.exclamationmark")
+                                .font(.caption2)
+                                .foregroundStyle(model.isPlanScheduleCurrent(plan) ? Color.secondary : .orange)
+                                .help(PlanScheduleFormatter.summary(plan.schedule))
                         }
-                        .tag(SidebarSelection.plan(plan.id))
+                    }
+                    .tag(SidebarSelection.plan(plan.id))
                 }
                 Label("客户端与账号", systemImage: "desktopcomputer")
                     .tag(SidebarSelection.clients)
@@ -80,28 +85,26 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 2) {
             if model.isWorkflowRunning { SidebarOperationStatus() }
             Divider().padding(.horizontal, 8).padding(.bottom, 6)
-            footerButton("帮助与公告", symbol: "questionmark.circle") {
-                NSWorkspace.shared.open(model.documentationURL)
+            Link(destination: model.documentationURL) {
+                SidebarUtilityLabel(title: "帮助与公告…", symbol: "questionmark.circle")
             }
-            footerButton("查找日志", symbol: "doc.text.magnifyingglass") {
-                NSWorkspace.shared.open(model.directories.logs)
-            }
+            .help("打开 AutoMAA 使用指南和公告")
             footerButton(model.applicationUpdateEntryTitle, symbol: "arrow.down.circle") {
                 model.openApplicationUpdate()
                 openWindow(id: ApplicationUpdateView.windowID)
             }
+            footerButton("查找日志…", symbol: "doc.text.magnifyingglass") {
+                NSWorkspace.shared.open(model.directories.logs)
+            }
             footerButton("设置", symbol: "gearshape") { model.showSettings() }
         }
+        .buttonStyle(.plain)
         .padding(.horizontal, 10).padding(.bottom, 10)
     }
 
-    private func footerLabel(_ title: String, symbol: String) -> some View {
-        SidebarUtilityLabel(title: title, symbol: symbol)
-    }
-
     private func footerButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { footerLabel(title, symbol: symbol) }
-            .buttonStyle(.plain).help(title)
+        Button(action: action) { SidebarUtilityLabel(title: title, symbol: symbol) }
+            .help(title)
     }
 }
 
@@ -113,12 +116,12 @@ private struct SidebarUtilityLabel: View {
     var body: some View {
         HStack(spacing: 9) {
             Image(systemName: symbol)
-                .font(.system(size: 13))
                 .frame(width: 18)
                 .accessibilityHidden(true)
-            Text(title).font(.system(size: 12))
+            Text(title).lineLimit(1)
             Spacer(minLength: 0)
         }
+        .font(.body)
         .foregroundStyle(Color(nsColor: isHovered ? .labelColor : .secondaryLabelColor))
         .padding(.horizontal, 8)
         .frame(minHeight: 30)

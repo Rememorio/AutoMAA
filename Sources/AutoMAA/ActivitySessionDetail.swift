@@ -4,7 +4,7 @@ import SwiftUI
 extension LogEntry {
     var isCarriedForwardFight: Bool {
         if let carriedForwardFight { return carriedForwardFight }
-        guard task == .fight, phase == .runningTask, fightResult?.status == .unconfirmed else { return false }
+        guard task == .fight, phase == .runningTask, fightResult == nil || fightResult?.status == .unconfirmed else { return false }
         // These two messages identify carry-forward events recorded before the explicit flag.
         return message.hasSuffix("：保留待确认作战，继续其他任务；请在活动记录的当前待办中处理")
             || message.hasSuffix("：上次作战结果待核实，本次跳过作战并继续其他任务")

@@ -33,18 +33,28 @@ struct DashboardView: View {
                 }
             }
             summaryRows(showsAllAttention ? items : Array(items.prefix(3))) { item in
-                if let recovery = item.recovery, recovery.step.planID == focusedID {
+                if let recovery = item.inlineRecovery(focusedPlanID: focusedID) {
                     let context = model.pendingWorkContext(recovery.step)
+                    let focused = recovery.step.planID == focusedID
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("\(item.detail) · \(context)").font(.caption).foregroundStyle(.secondary)
-                        FightRecoveryRow(item: recovery, context: context)
+                        HStack(spacing: 4) {
+                            if focused {
+                                Text(item.detail)
+                            } else {
+                                Button(item.detail) { model.showTaskRecord(for: recovery.step.planID, focusing: recovery.step) }
+                                    .buttonStyle(.link).help("查看该账号的作战进度")
+                            }
+                            Text("· \(context)")
+                        }
+                        .font(.caption).foregroundStyle(.secondary)
+                        FightRecoveryRow(item: recovery, context: context, showsResumeGuidance: focused)
                     }
                     .padding(.vertical, 7)
                 } else if case .planActivity = item.destination {
                     let account = item.recovery.map { model.pendingWorkContext($0.step) }
                     let detail = [account, item.title].compactMap { $0 }.joined(separator: " · ")
                     DashboardSummaryRow(title: item.detail, detail: Text(detail), outcome: nil,
-                                        help: "查看「\(item.detail)」的运行概况") { open(item) }
+                                        help: "查看「\(item.detail)」的任务进度") { open(item) }
                 } else {
                     DashboardSummaryRow(title: item.title, detail: Text(item.detail), outcome: .awaitingReview,
                                         help: item.title) { open(item) }
@@ -108,7 +118,7 @@ struct DashboardView: View {
 
     private func open(_ item: DashboardAttentionItem) {
         switch item.destination {
-        case let .planActivity(id): model.showPlanActivity(id)
+        case let .planActivity(id): model.showTaskRecord(for: id, focusing: item.recovery?.step)
         case let .readiness(id): model.readinessRequest = .init(id: id)
         case let .schedule(id): model.showArrangement(for: id, opensAtSchedule: true)
         }

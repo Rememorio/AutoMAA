@@ -22,7 +22,7 @@ struct DashboardRunControlsTests {
         #expect(!fixture.model.isMAAMaintenanceRunning)
         #expect(controls.presentation == .plan)
         #expect(controls.canStop)
-        #expect(!controls.canRestart)
+        #expect(!controls.canResume)
         #expect(!OperationCommandScope.maaEnvironment.canCancel(in: fixture.model))
         OperationCommandScope.maaEnvironment.cancel(in: fixture.model)
         #expect(!control.isStopRequested(for: identity))

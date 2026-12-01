@@ -11,6 +11,13 @@ enum SidebarSelection: Hashable {
     case account(UUID, UUID)
     case activity
     case clients
+
+    static func initial(in configuration: AppConfiguration, preferredPlanID: UUID?) -> Self {
+        guard !configuration.clients.isEmpty,
+              let plan = configuration.plans.first(where: { $0.id == preferredPlanID }) ?? configuration.plans.first
+        else { return .overview }
+        return .plan(plan.id)
+    }
 }
 
 typealias ReadinessIssue = ConfigurationProblem
@@ -121,7 +128,13 @@ final class AppModel: ObservableObject {
             }
         }
     }
-    @Published private(set) var currentPlanID: UUID?
+    @Published private(set) var currentPlanID: UUID? {
+        didSet {
+            guard currentPlanID != oldValue, let currentPlanID else { return }
+            try? currentPlanID.uuidString.write(to: directories.root.appending(path: "last-plan"),
+                                                atomically: true, encoding: .utf8)
+        }
+    }
     @Published var settingsSection: SettingsSection = .general
     @Published var showsMaintenanceHistory = false
     @Published var maintenanceHistorySelection: String?
@@ -129,10 +142,11 @@ final class AppModel: ObservableObject {
     @Published var activityEntries: [LogEntry]
     @Published var activitySearch = ""
     @Published var activityFilter: ActivityFilter = .all
+    @Published var activityRecordSection = ActivityRecordSection.results
+    @Published var activityOnlyWarnings = false
     @Published var activitySelection: ActivityWorkspaceSelection?
-    @Published var planActivityRequest: UUID?
+    @Published var planWorkspaceSelections: [UUID: PlanWorkspaceSelection] = [:]
     @Published var fightRecoveryDestination: FightRecoveryDestination?
-    @Published var fightSettingsPlanID: UUID?
     @Published var clientsSelection: ClientWorkspaceSelection? {
         didSet {
             let resolved = ClientWorkspaceSelectionResolver.resolved(clientsSelection, clients: configuration.clients)
@@ -152,7 +166,6 @@ final class AppModel: ObservableObject {
     @Published private(set) var configurationSaveError: String?
     @Published var arrangementRequest: PlanArrangementRequest?
     @Published var readinessRequest: PlanReadinessRequest?
-    @Published var restartPrompt: RoundRestartPrompt?
     @Published var installedPlanIDs: Set<UUID>
     @Published private(set) var fightStageMemory: FightStageMemory
     @Published private(set) var weeklyAnnihilation: WeeklyAnnihilationState
@@ -304,7 +317,10 @@ final class AppModel: ObservableObject {
         startupNotice = startupMessages.isEmpty ? nil : startupMessages.joined(separator: "；")
         activityEntries = historyStore.load()
         installedPlanIDs = launchAgentManager.installedPlanIDs
-        currentPlanID = configuration.plans.first?.id
+        let savedPlan = try? String(contentsOf: directories.root.appending(path: "last-plan"), encoding: .utf8)
+        let initial = SidebarSelection.initial(in: configuration, preferredPlanID: savedPlan.flatMap(UUID.init(uuidString:)))
+        if case let .plan(id) = initial { currentPlanID = id } else { currentPlanID = configuration.plans.first?.id }
+        selection = initial
         clientsSelection = ClientWorkspaceSelectionResolver.resolved(nil, clients: configuration.clients)
         if !ProcessLock.isHeld(at: directories.lock) {
             try? MAAConfigurationWriter(directories: directories).prepare(
@@ -552,28 +568,18 @@ final class AppModel: ObservableObject {
                          now: date ?? currentDate, roundID: roundID)
     }
 
-    func runTitle(for planID: UUID, request: WorkflowRunRequest? = nil) -> String {
-        let progress = continuation(for: planID)
-        switch request ?? progress.preferredRunRequest {
-        case let .resume(roundID):
-            if progress.resumableRoundID == roundID { return "补跑未完成" }
-            return progress.hasExpiredScope ? "本轮已结束" : progress.completionTitle
-        default: return "运行新一轮"
-        }
+    func taskStatuses(for plan: AutomationPlan) -> PlanTaskStatusSnapshot {
+        PlanTaskStatusSnapshot(plan: plan, clients: configuration.clients, state: executionState,
+            entries: activityEntries, weeklyAnnihilation: weeklyAnnihilation,
+            activeRun: isWorkflowRunning ? .init(planID: activePlanID, runID: activeRunID,
+                phase: activePhase, isCancelling: isCancellingRun) : nil,
+            now: currentDate)
     }
 
     func pendingWorkContext(_ step: WorkflowStep) -> String {
         guard let client = configuration.clients.first(where: { $0.id == step.clientID }),
               let account = client.accounts.first(where: { $0.id == step.accountID }) else { return "当前账号" }
-        return "\(client.displayName) / \(account.displayName)"
-    }
-
-    func runHelp(for planID: UUID, request: WorkflowRunRequest? = nil) -> String {
-        let progress = continuation(for: planID)
-        if case .resume = request ?? progress.preferredRunRequest {
-            return "补跑本轮剩余的 \(progress.remainingCount) 项任务。作战只用现有理智。"
-        }
-        return "开启新一轮，按方案重新计算次数和消耗额度。"
+        return "\(client.displayName) · \(account.displayName)"
     }
 
     var isFightRecoveryBusy: Bool { isWorkflowRunning || applicationUpdateState.blocksWorkflow }
@@ -582,18 +588,18 @@ final class AppModel: ObservableObject {
         reloadActivityHistory()
         guard !isFightRecoveryBusy,
               continuation(for: item.step.planID).fightRecoveryItems.contains(item),
-              item.canHandleRegularWithoutRetry else {
+              item.belongsToCurrentDay, item.canHandleRegularWithoutRetry else {
             showFeedback("作战状态已变化或仍在运行，请刷新后重新检查")
             return
         }
         do {
             executionState = try executionStateStore.handleRegularWithoutRetry(item, clients: configuration.clients)
-            historyStore.append(LogEntry(level: .info, message: "本轮不补该账号的常规作战，保留原始结果",
+            historyStore.append(LogEntry(level: .info, message: "这次跳过该账号的常规作战",
                                          manualFightDecision: true, planID: item.step.planID,
                                          clientID: item.step.clientID, accountID: item.step.accountID, task: .fight,
                                          fightResult: executionState.fightResults?[item.step.key], roundID: item.roundID))
             reloadActivityHistory()
-            showFeedback("该账号本轮不再补打常规作战")
+            showFeedback("已跳过这次常规作战")
         } catch {
             showFeedback("处理结果未保存：\(error.localizedDescription)", tone: .error)
         }
@@ -616,7 +622,7 @@ final class AppModel: ObservableObject {
         let step = item.step
         guard !isFightRecoveryBusy, item.canConfirmWeeklyCompletion,
               continuation(for: step.planID).fightRecoveryItems.contains(item) else {
-            showFeedback("本周剿灭状态已变化或仍在运行，请重新核实结果")
+            showFeedback("本周剿灭的记录已变化或仍在运行，请稍后再试")
             return
         }
         guard let client = configuration.clients.first(where: { $0.id == step.clientID }),
@@ -633,37 +639,17 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func retryFight(_ item: FightRecoveryItem) {
-        reloadActivityHistory()
-        guard !isFightRecoveryBusy,
-              continuation(for: item.step.planID).fightRecoveryItems.contains(item) else {
-            showFeedback("作战状态已变化或仍在运行，请重新核实结果")
-            return
-        }
-        let round = executionState.currentRound(for: item.step.planID)
-        let client = configuration.clients.first { $0.id == item.step.clientID }
-        let request: WorkflowRunRequest
-        if let round, let client, GameDay.contains(round.startedAt, for: client.kind, at: currentDate) {
-            request = .resume(roundID: round.id)
-        } else {
-            request = .newRound
-        }
-        runPlan(item.step.planID, request: request, reviewedFight: item)
-    }
-
-    func runPlan(_ planID: UUID, request: WorkflowRunRequest? = nil, reviewedFight: FightRecoveryItem? = nil,
+    func runPlan(_ planID: UUID, request: WorkflowRunRequest = .newRound,
                  decision: FightRetryReview? = nil, includedSteps: Set<WorkflowStep> = []) {
-        let intended = request ?? continuation(for: planID).preferredRunRequest
         reloadActivityHistory()
-        let remaining = continuation(for: planID)
-        guard let request = intended else { return }
         let issues = readinessIssues(for: planID)
         guard canRun(planID: planID) else {
             showFeedback(issues.first(where: { $0.severity == .error })?.message ?? "当前方案无法运行", tone: .error)
             return
         }
         var authorized: [FightRecoveryItem] = []
-        if case let .resume(roundID) = request, reviewedFight == nil {
+        if case let .resume(roundID) = request {
+            let remaining = continuation(for: planID)
             guard remaining.resumableRoundID == roundID else {
                 showFeedback("本轮已结束或剩余任务已变化")
                 return
@@ -671,11 +657,11 @@ final class AppModel: ObservableObject {
             let current = FightRetryReview(planID: planID, roundID: roundID, items: remaining.retryDecisionItems)
             if let decision {
                 guard current == decision else {
-                    showFeedback("本轮作战已变化，请重新选择补跑范围")
+                    showFeedback("作战记录已更新，请重新选择")
                     return
                 }
                 authorized = current.items.filter { includedSteps.contains($0.step) }
-            } else if !current.items.isEmpty {
+            } else if remaining.needsChoiceToContinue {
                 fightRecoveryDestination = .supplement(current)
                 return
             }
@@ -708,7 +694,7 @@ final class AppModel: ObservableObject {
             self?.consume(event)
         }
         workflowTask = Task { [weak self] in
-            let report = await runner.run(snapshot, planID: planID, request: request, reviewedFight: reviewedFight, includingUncertainFights: authorized)
+            let report = await runner.run(snapshot, planID: planID, request: request, includingUncertainFights: authorized)
             guard let self else { return }
             self.lastReport = report
             let completedRunID = self.runningRunID
@@ -737,36 +723,24 @@ final class AppModel: ObservableObject {
         }
     }
 
+    var canStartSelectedPlan: Bool {
+        canRun(planID: commandPlanID)
+    }
+
     func runSelectedPlan() {
-        guard let planID = commandPlanID, let request = commandRunRequest else { return }
-        runPlan(planID, request: request)
+        guard let planID = commandPlanID else { return }
+        runPlan(planID)
     }
 
-    var commandRunRequest: WorkflowRunRequest? {
-        guard let planID = commandPlanID, canRun(planID: planID) else { return nil }
-        return continuation(for: planID).preferredRunRequest
+    var resumeTarget: PlanResumeTarget? {
+        guard let planID = commandPlanID, canRun(planID: planID),
+              let roundID = continuation(for: planID).resumableRoundID else { return nil }
+        return PlanResumeTarget(planID: planID, roundID: roundID)
     }
 
-    var restartableRoundID: UUID? {
-        guard let planID = commandPlanID, canRun(planID: planID) else { return nil }
-        let progress = continuation(for: planID)
-        return progress.newRoundTasks > 0 ? progress.resumableRoundID : nil
-    }
-
-    func requestNewRound() {
-        guard let roundID = restartableRoundID,
-              let plan = configuration.plans.first(where: { $0.id == commandPlanID }) else { return }
-        restartPrompt = RoundRestartPrompt(planID: plan.id, planName: plan.displayName, roundID: roundID)
-    }
-
-    func confirmNewRound(_ prompt: RoundRestartPrompt) {
-        restartPrompt = nil
-        reloadActivityHistory()
-        guard commandPlanID == prompt.planID, restartableRoundID == prompt.roundID else {
-            showFeedback("方案或轮次已变化，请重新查看")
-            return
-        }
-        runPlan(prompt.planID, request: .restart(roundID: prompt.roundID))
+    func resume(_ target: PlanResumeTarget) {
+        guard commandPlanID == target.planID else { return }
+        runPlan(target.planID, request: .resume(roundID: target.roundID))
     }
 
     func hotUpdate() {
@@ -1583,7 +1557,10 @@ final class AppModel: ObservableObject {
                 maaUpdateActivity = nil
             } else {
                 activityNavigationRequest = nil
-                if case .session = activitySelection { activitySelection = nil }
+                switch activitySelection {
+                case .session, .task: activitySelection = nil
+                default: break
+                }
             }
             showFeedback("\(title)已清除", destination: destination)
         } catch {
@@ -1619,26 +1596,40 @@ final class AppModel: ObservableObject {
 
     func openFightStageSettings(for step: WorkflowStep) {
         reloadActivityHistory()
-        guard canOpenFightStageSettings(for: step) else {
+        guard canOpenFightStageSettings(for: step),
+              let plan = configuration.plans.first(where: { $0.id == step.planID }) else {
             showFeedback("作战状态已变化，请重新选择要处理的作战")
             return
         }
-        planActivityRequest = nil
-        fightSettingsPlanID = step.planID
+        planWorkspaceSelections[plan.id, default: .init(plan: plan)].showSettings(for: .fight)
         selection = .plan(step.planID)
     }
 
-    func showPlanActivity(_ planID: UUID) {
-        guard configuration.plans.contains(where: { $0.id == planID }) else { return }
-        fightSettingsPlanID = nil
-        planActivityRequest = planID
-        selection = .plan(planID)
+    func showTaskRecord(for planID: UUID, task: TaskKind? = nil, focusing step: WorkflowStep? = nil) {
+        guard let plan = configuration.plans.first(where: { $0.id == planID }) else { return }
+        let statuses = taskStatuses(for: plan)
+        if statuses.isPreparingRound {
+            showCurrentActivity()
+            return
+        }
+        let target = PlanTaskRecordTarget(plan: plan, statuses: statuses, continuation: continuation(for: planID),
+                                          task: task, focusing: step)
+        if let running = statuses.accounts(for: target.task).first(where: { $0.status == .running }),
+           running.step == target.focusedStep {
+            showCurrentActivity()
+            return
+        }
+        activityNavigationRequest = nil
+        activitySearch = ""
+        activityFilter = .all
+        activitySelection = .task(target)
+        selection = .activity
     }
 
-    func reviewFight(_ item: FightRecoveryItem) {
+    func reviewFight(_ item: FightRecoveryItem, weeklyReward: Bool = false) {
         reloadActivityHistory()
         guard continuation(for: item.step.planID).fightRecoveryItems.contains(item) else {
-            showFeedback("作战状态已变化，请重新核实结果")
+            showFeedback("作战记录已变化，请查看当前进度")
             return
         }
         guard !isFightRecoveryBusy else {
@@ -1646,13 +1637,14 @@ final class AppModel: ObservableObject {
             return
         }
         let fight = configuration.plans.first { $0.id == item.step.planID }?.fight
-        if item.usesAccountStageEditor(in: fight) {
+        if weeklyReward {
+            guard item.canConfirmWeeklyCompletion else { return }
+            fightRecoveryDestination = .weeklyReward(item)
+        } else if item.usesAccountStageEditor(in: fight) {
             fightRecoveryDestination = .stage(.init(clientID: item.step.clientID, accountID: item.step.accountID,
                 label: pendingWorkContext(item.step), stage: fightStageMemory.stage(clientID: item.step.clientID, accountID: item.step.accountID)))
         } else if canOpenFightStageSettings(for: item.step) {
             openFightStageSettings(for: item.step)
-        } else {
-            fightRecoveryDestination = .review(item)
         }
     }
 
@@ -1666,6 +1658,7 @@ final class AppModel: ObservableObject {
         activityNavigationRequest = nil
         activitySearch = ""
         activityFilter = .all
+        if case .task = activitySelection { activitySelection = nil }
         selection = .activity
     }
 
@@ -1687,7 +1680,7 @@ final class AppModel: ObservableObject {
         reloadActivityHistory()
         activityNavigationRequest = nil
         guard let session = ActivityHistory.sessions(from: activityEntries).first(where: { $0.runID == runID }) else {
-            showFeedback("这次运行记录已被清除，可从侧栏的“查找日志”查看诊断文件")
+            showFeedback("这次运行记录已被清除，可从运行记录的更多菜单打开日志目录")
             selection = .activity
             return
         }
@@ -1695,9 +1688,42 @@ final class AppModel: ObservableObject {
             showMaintenanceHistory(sessionID: session.id)
             return
         }
+        openActivitySession(session)
+    }
+
+    func showPlanLog(for planID: UUID) {
+        reloadActivityHistory()
+        let snapshot = ActivityPlanSnapshot(planID: planID, sessions: ActivityHistory.sessions(from: activityEntries),
+                                            activePlanID: activePlanID, activeRunID: activeRunID, isWorkflowRunning: isWorkflowRunning)
+        guard snapshot.isCurrent || snapshot.latestSession != nil else {
+            showFeedback("这个方案还没有运行记录")
+            return
+        }
+        activityRecordSection = .process
+        activityOnlyWarnings = false
+        if let session = snapshot.displayedSession {
+            openActivitySession(session)
+        } else {
+            showCurrentActivity()
+        }
+    }
+
+    func showActivityLog(sessionID: String, entryID: UUID) {
+        reloadActivityHistory()
+        guard let session = ActivityHistory.sessions(from: activityEntries).first(where: { $0.id == sessionID }),
+              !session.isStandaloneMaintenance, session.entries.contains(where: { $0.id == entryID }) else {
+            showFeedback("这条日志已被清除")
+            return
+        }
+        activityRecordSection = .process
+        activityOnlyWarnings = false
+        openActivitySession(session, entryID: entryID)
+    }
+
+    private func openActivitySession(_ session: ActivitySession, entryID: UUID? = nil) {
         activitySearch = ""
         activityFilter = .all
-        activityNavigationRequest = .init(runID: runID)
+        activityNavigationRequest = .init(sessionID: session.id, entryID: entryID)
         selection = .activity
     }
 
@@ -1907,6 +1933,7 @@ final class AppModel: ObservableObject {
 
     func deletePlan(_ planID: UUID) {
         configuration.plans.removeAll { $0.id == planID }
+        planWorkspaceSelections[planID] = nil
         if currentPlanID == planID {
             currentPlanID = configuration.plans.first?.id
         }
