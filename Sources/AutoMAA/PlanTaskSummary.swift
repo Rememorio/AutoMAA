@@ -23,7 +23,7 @@ private extension FightConfiguration {
         parts.append(regularStageSummary)
 
         if usesCustomSettings, (medicine ?? 0) > 0 {
-            parts.append("用理智药")
+            parts.append("吃理智药")
         } else if usesCustomSettings, (medicineExpireDays ?? 0) > 0 {
             parts.append("用临期药")
         } else if !allowsStone && limit == nil {
@@ -51,7 +51,7 @@ private extension RecruitConfiguration {
         if effectiveTimes == 0 { return "只领已招到的干员" }
         let count = "最多 \(effectiveTimes) 次"
         guard usesCustomSettings else { return "\(count) · 保留支援机械" }
-        if expedite { return "\(count) · 使用加急许可" }
+        if expedite { return "\(count) · 自动使用加急许可" }
         switch preserveTags.count {
         case 0: return count
         case 1: return "\(count) · 保留\(preserveTags[0])"
@@ -67,7 +67,7 @@ private extension InfrastConfiguration {
         case .fullShift:
             guard !effectiveFacilities.isEmpty else { return "\(mode.title) · 未选设施" }
             let mood = usesCustomSettings ? threshold : Self.maaDefaultThreshold
-            return "\(mode.title) · 心情 \(mood.formatted(.percent.precision(.fractionLength(0))))"
+            return "\(mode.title) · 心情阈值 \(mood.formatted(.percent.precision(.fractionLength(0))))"
         case .customSchedule:
             guard !customSchedulePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "未选排班文件" }
             return shiftName.map { "\(mode.title) · \($0)" } ?? mode.title
@@ -96,7 +96,7 @@ private extension MallConfiguration {
     var taskSummary: String {
         guard usesCustomSettings else { return "访问好友 · 信用购物" }
         var actions: [String] = []
-        if creditFight { actions.append("借助战打 OF-1") }
+        if creditFight { actions.append("借助战赚信用") }
         if visitFriends { actions.append("访问好友") }
         if shopping { actions.append("信用购物") }
         return actions.isEmpty ? "领取信用" : actions.joined(separator: " · ")

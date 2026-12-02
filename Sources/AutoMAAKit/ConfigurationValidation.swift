@@ -432,7 +432,7 @@ public enum ConfigurationValidator {
             result.append(.init(
                 id: "\(prefix)-threshold",
                 severity: .error,
-                message: "「\(name)」的换班心情必须在 0% 到 100% 之间",
+                message: "「\(name)」的\(InfrastConfiguration.workMoodThresholdTitle)必须在 0% 到 100% 之间",
                 scope: .plan(plan.id)
             ))
         }

@@ -27,7 +27,7 @@ struct PlanTaskSummaryTests {
 
         #expect(plan.summary(for: .fight) == "当前/上次关卡 · 自然理智")
         #expect(plan.summary(for: .recruit) == "最多 4 次 · 保留支援机械")
-        #expect(plan.summary(for: .infrast) == "常规换班 · 心情 30%")
+        #expect(plan.summary(for: .infrast) == "常规模式 · 心情阈值 30%")
         #expect(plan.summary(for: .mall) == "访问好友 · 信用购物")
         #expect(plan.summary(for: .award) == "日常和周常")
         plan.fight.weeklyAnnihilation.enabled = true
@@ -86,7 +86,7 @@ struct PlanTaskSummaryTests {
         plan.recruit.preserveTags = ["支援机械", "支援"]
         #expect(plan.summary(for: .recruit) == "最多 12 次 · 保留 2 个标签")
         plan.recruit.expedite = true
-        #expect(plan.summary(for: .recruit) == "最多 12 次 · 使用加急许可")
+        #expect(plan.summary(for: .recruit) == "最多 12 次 · 自动使用加急许可")
     }
 
     @Test func baseSummaryMatchesTheActiveMode() {
@@ -98,13 +98,13 @@ struct PlanTaskSummaryTests {
         plan.infrast.customSchedulePlanIndex = 2
         #expect(plan.summary(for: .infrast) == "未选排班文件")
         plan.infrast.customSchedulePath = "schedule.json"
-        #expect(plan.summary(for: .infrast) == "自定义排班")
-        #expect(plan.summary(for: .infrast, scheduleShiftName: "夜班") == "自定义排班 · 夜班")
+        #expect(plan.summary(for: .infrast) == "自定义基建配置")
+        #expect(plan.summary(for: .infrast, scheduleShiftName: "夜班") == "自定义基建配置 · 夜班")
         plan.infrast.mode = .fullShift
         plan.infrast.threshold = 0.29
-        #expect(plan.summary(for: .infrast) == "常规换班 · 心情 29%")
+        #expect(plan.summary(for: .infrast) == "常规模式 · 心情阈值 29%")
         plan.infrast.facilities = []
-        #expect(plan.summary(for: .infrast) == "常规换班 · 未选设施")
+        #expect(plan.summary(for: .infrast) == "常规模式 · 未选设施")
     }
 
     @Test func mallAndRewardsFollowTheSelectedActions() {
@@ -113,10 +113,10 @@ struct PlanTaskSummaryTests {
         plan.mall.shopping = false
         #expect(plan.summary(for: .mall) == "领取信用")
         plan.mall.creditFight = true
-        #expect(plan.summary(for: .mall) == "借助战打 OF-1")
+        #expect(plan.summary(for: .mall) == "借助战赚信用")
         plan.mall.visitFriends = true
         plan.mall.shopping = true
-        #expect(plan.summary(for: .mall) == "借助战打 OF-1 · 访问好友 · 信用购物")
+        #expect(plan.summary(for: .mall) == "借助战赚信用 · 访问好友 · 信用购物")
         plan.award.freeRecruit = true
         plan.award.mail = true
         #expect(plan.summary(for: .award) == "免费单抽、日常和周常、邮件")

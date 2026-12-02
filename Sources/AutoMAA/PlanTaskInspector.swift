@@ -128,9 +128,9 @@ struct PlanTaskInspector: View {
                         parameterHint("填写要执行的固定关卡。", warning: true)
                     }
                 }
-                optionalStepper("使用理智药", field: .medicine, value: $plan.fight.medicine, defaultValue: 999, range: 0...999, unit: "瓶")
-                optionalStepper("使用源石", field: .stone, value: $plan.fight.stone, defaultValue: 0, range: 0...99, unit: "颗")
-                optionalStepper("限制作战次数", field: .times, value: $plan.fight.times, defaultValue: 5, range: 1...9_999, unit: "次")
+                optionalStepper("吃理智药", field: .medicine, value: $plan.fight.medicine, defaultValue: 999, range: 0...999, unit: "瓶")
+                optionalStepper("吃源石", field: .stone, value: $plan.fight.stone, defaultValue: 0, range: 0...99, unit: "颗")
+                optionalStepper("指定次数", field: .times, value: $plan.fight.times, defaultValue: 5, range: 1...9_999, unit: "次")
                 parameterHint("次数、理智药和源石都按每个账号单独计算。")
                 menuField("连战次数", selection: $plan.fight.series) {
                     Text("MAA 默认（1 次）").tag(Int?.none)
@@ -155,7 +155,7 @@ struct PlanTaskInspector: View {
                     if !plan.fight.fallbackStage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         parameterHint(fallbackExplanation)
                     }
-                    optionalStepper("临期理智药", field: .medicineExpireDays, value: $plan.fight.medicineExpireDays, defaultValue: 2, range: 1...365, unit: "天内")
+                    optionalStepper("吃临期理智药", field: .medicineExpireDays, value: $plan.fight.medicineExpireDays, defaultValue: 2, range: 1...365, unit: "天内")
                     if plan.fight.medicineExpireDays != nil {
                         parameterHint("临期药不占上面的理智药数量。")
                     }
@@ -191,13 +191,13 @@ struct PlanTaskInspector: View {
     private var recruitParameters: some View {
         VStack(alignment: .leading, spacing: TaskFormSpacing.section) {
             PlanFormSection("招募安排") {
-                Stepper("最多招募 \(plan.recruit.times) 次", value: $plan.recruit.times, in: 0...12)
+                Stepper("每次执行时最大招募次数：\(plan.recruit.times)", value: $plan.recruit.times, in: 0...12)
                     .fixedSize(horizontal: true, vertical: false)
                 if plan.recruit.times == 0 {
                     parameterHint("只领已招到的干员。")
                 } else {
-                    Toggle("自动刷新 3 星标签", isOn: $plan.recruit.refresh)
-                    Toggle("使用加急许可", isOn: $plan.recruit.expedite)
+                    Toggle("自动刷新3星Tags", isOn: $plan.recruit.refresh)
+                    Toggle("自动使用加急许可", isOn: $plan.recruit.expedite)
                 }
             }
             if plan.recruit.times > 0 {
@@ -279,17 +279,17 @@ struct PlanTaskInspector: View {
             if config.mode != .queueRotation {
                 let hint = config.mode == .customSchedule
                     ? "排班表挑选候补干员、编组或自动补位时，会参考这个心情值。"
-                    : "换班时，心情低于这个值的在岗干员会被换下来休息。"
+                    : "常规换班时，心情低于阈值的在岗干员会被换下来休息。"
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("换班心情").font(.subheadline.weight(.medium))
+                        Text(InfrastConfiguration.workMoodThresholdTitle).font(.subheadline.weight(.medium))
                         Spacer(minLength: 4)
                         Text(config.threshold, format: .percent.precision(.fractionLength(0))).monospacedDigit()
                     }
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
                     Slider(value: moodThreshold, in: 0...1)
-                        .accessibilityLabel("换班心情")
+                        .accessibilityLabel(InfrastConfiguration.workMoodThresholdTitle)
                         .accessibilityHint(hint)
                         .accessibilityValue(config.threshold.formatted(.percent.precision(.fractionLength(0))))
                         .accessibilityAdjustableAction { direction in
@@ -305,13 +305,13 @@ struct PlanTaskInspector: View {
             }
             if facilities.contains(.dorm) {
                 PlanFormSection("宿舍", spacing: TaskFormSpacing.checkbox) {
-                    Toggle("空床位留给信赖未满的干员", isOn: $plan.infrast.dormTrust)
-                    Toggle("已进驻的干员不进宿舍", isOn: $plan.infrast.dormNotStationed)
+                    Toggle("宿舍空余位置蹭信赖", isOn: $plan.infrast.dormTrust)
+                    Toggle("不将已进驻的干员放入宿舍", isOn: $plan.infrast.dormNotStationed)
                 }
             }
             if facilities.contains(.reception) {
                 PlanFormSection("会客室", spacing: TaskFormSpacing.checkbox) {
-                    Toggle("领取信息板信用", isOn: $plan.infrast.receptionMessageBoard)
+                    Toggle("会客室信息板收取信用", isOn: $plan.infrast.receptionMessageBoard)
                     Toggle("进行线索交流", isOn: $plan.infrast.receptionClueExchange)
                     Toggle("赠送线索", isOn: $plan.infrast.receptionSendClue)
                 }
@@ -322,7 +322,7 @@ struct PlanTaskInspector: View {
                         Toggle("源石碎片自动补货", isOn: $plan.infrast.replenish)
                     }
                     if facilities.contains(.training) {
-                        Toggle("训练完成后继续专精", isOn: $plan.infrast.continueTraining)
+                        Toggle("训练完成后继续尝试专精当前技能", isOn: $plan.infrast.continueTraining)
                     }
                 }
             }
@@ -374,9 +374,10 @@ struct PlanTaskInspector: View {
                 Toggle("访问好友基建", isOn: $plan.mall.visitFriends)
                 Toggle("信用购物", isOn: $plan.mall.shopping)
                 if plan.mall.shopping {
-                    Toggle("信用溢出时也买黑名单商品", isOn: $plan.mall.forceShoppingIfCreditFull)
-                    Toggle("只买打折商品", isOn: $plan.mall.onlyBuyDiscount)
-                    Toggle("信用不超过 300 时停止购买", isOn: $plan.mall.reserveMaxCredit)
+                    Toggle("信用溢出时无视黑名单", isOn: $plan.mall.forceShoppingIfCreditFull)
+                    Toggle("只购买折扣物品", isOn: $plan.mall.onlyBuyDiscount)
+                    Toggle("信用点不溢出后停止购买", isOn: $plan.mall.reserveMaxCredit)
+                        .help("普通购物时，剩余信用点不超过 300 就停止购买。")
                     if plan.mall.onlyBuyDiscount || plan.mall.reserveMaxCredit {
                         parameterHint("优先购买的商品不受折扣和剩余信用限制。")
                     }
@@ -388,13 +389,13 @@ struct PlanTaskInspector: View {
                 }
             }
             PlanFormSection("信用作战") {
-                Toggle("借助战打 OF-1", isOn: $plan.mall.creditFight)
+                Toggle("借助战赚信用", isOn: $plan.mall.creditFight)
                 if plan.mall.creditFight {
-                    menuField("使用编队", selection: $plan.mall.formationIndex) {
+                    menuField("编队栏位", selection: $plan.mall.formationIndex) {
                         Text("当前编队").tag(0)
                         ForEach(1...4, id: \.self) { Text("编队 \($0)").tag($0) }
                     }
-                    parameterHint("需先解锁 OF-1。通关后，第二天可多领信用。")
+                    parameterHint("借用助战通关 OF-1，第二天可多领信用。需先解锁该关。")
                 }
             }
         }
@@ -402,12 +403,12 @@ struct PlanTaskInspector: View {
 
     private var awardParameters: some View {
         VStack(alignment: .leading, spacing: TaskFormSpacing.checkbox) {
-            Toggle("日常和周常任务奖励", isOn: $plan.award.dailyWeekly)
-            Toggle("邮件奖励", isOn: $plan.award.mail)
-            Toggle("限定寻访每日免费单抽", isOn: $plan.award.freeRecruit)
-            Toggle("幸运墙合成玉", isOn: $plan.award.orundum)
-            Toggle("限时采矿合成玉", isOn: $plan.award.mining)
-            Toggle("周年庆赠送的月卡奖励", isOn: $plan.award.specialAccess)
+            Toggle("领取每日/每周任务奖励", isOn: $plan.award.dailyWeekly)
+            Toggle("领取所有邮件奖励", isOn: $plan.award.mail)
+            Toggle("进行每日免费单抽", isOn: $plan.award.freeRecruit)
+            Toggle("领取幸运墙合成玉奖励", isOn: $plan.award.orundum)
+            Toggle("领取限时开采许可合成玉奖励", isOn: $plan.award.mining)
+            Toggle("领取周年庆赠送月卡奖励", isOn: $plan.award.specialAccess)
         }
     }
 
@@ -623,9 +624,9 @@ struct PlanTaskInspector: View {
             ? "先打剿灭，再打常规关卡。只用自然理智。"
             : "沿用游戏当前或上次的关卡，只用自然理智。"
         case .recruit: "最多招募 4 次。自动确认 3、4、5 星，保留支援机械，不用加急许可。"
-        case .infrast: "常规换班，换班心情 30%。不使用无人机，处理会客室并继续专精。"
+        case .infrast: "\(InfrastMode.fullShift.title)，\(InfrastConfiguration.workMoodThresholdTitle) \(InfrastConfiguration.maaDefaultThreshold.formatted(.percent))。不使用无人机，处理会客室并尝试继续专精当前技能。"
         case .mall: "访问好友，优先购买招聘许可和龙门币。信用将溢出时，也可购买平时跳过的加急许可和家具零件。"
-        case .award: "领取日常和周常任务奖励。"
+        case .award: "领取每日/每周任务奖励。"
         }
     }
 }

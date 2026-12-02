@@ -184,8 +184,8 @@ public enum InfrastMode: Int, Codable, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .fullShift: "常规换班"
-        case .customSchedule: "自定义排班"
+        case .fullShift: "常规模式"
+        case .customSchedule: "自定义基建配置"
         case .queueRotation: "队列轮换"
         }
     }
@@ -202,7 +202,7 @@ public enum InfrastMode: Int, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .fullShift: "由 MAA 给选中的设施安排干员。"
         case .customSchedule: "按排班文件中选好的班次换班。"
-        case .queueRotation: "按游戏里设好的队列换班。"
+        case .queueRotation: "使用游戏内预设队列。当班有干员心情降到 0 时，整队交班。"
         }
     }
 }
@@ -323,6 +323,7 @@ public struct RecruitConfiguration: Codable, Equatable, Sendable {
 }
 
 public struct InfrastConfiguration: Codable, Equatable, Sendable {
+    package static let workMoodThresholdTitle = "基建工作心情阈值"
     public static let maaDefaultThreshold = 0.3
     public static let dailyFullShiftThreshold = 0.9
 
