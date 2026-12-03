@@ -52,40 +52,32 @@ public struct ReleaseNotesService: ReleaseNotesServing {
     public init(session: URLSession = .shared) { self.session = session }
 
     public func application(repository: String, from: String, through: String) async throws -> ReleaseNotesCollection {
-        guard let repositoryURL = MAAResourceVersion.githubRepository("https://github.com/\(repository)"),
-              let current = SoftwareVersion(from), let target = SoftwareVersion(through), target >= current else {
+        guard let current = SoftwareVersion(from), let target = SoftwareVersion(through), target >= current else {
             throw ReleaseNotesError.unavailable("无法确定要查看的版本范围")
         }
         return try await UpdateDeadline(timeout: UpdatePolicy.checkTimeout).perform(operation: "读取更新说明") {
-            if current == target {
-                let release = try await githubRelease(repository: repositoryURL, tag: "v\(target)")
-                guard SoftwareVersion(release.tag_name)?.description == target.description,
-                      !release.prerelease || target.isPrerelease else {
-                    throw ReleaseNotesError.unavailable("上游说明与所选版本不匹配")
-                }
-                return .init(releases: [release.notes])
+            let url = try SoftwareUpdateReleaseResolver.feedURL(repository: repository)
+                .deletingLastPathComponent().appending(path: "notes-v1.json")
+            let bytes = try await data(at: url)
+            guard let history = try? JSONDecoder().decode(ApplicationNotesFeed.self, from: bytes),
+                  history.schemaVersion == 1, history.repository.lowercased() == repository.lowercased() else {
+                throw ReleaseNotesError.unavailable("发布说明清单无效，请前往发布页查看")
             }
-            var notes: [ReleaseNotes] = []
-            var complete = false
-            for page in 1...3 {
-                let url = URL(string: "https://api.github.com/repos\(repositoryURL.path)/releases?per_page=30&page=\(page)")!
-                let releases = try JSONDecoder().decode([GitHubNotes].self, from: await data(at: url))
-                let includesPrereleases = current.isPrerelease || target.isPrerelease
-                let published = releases.filter { !$0.draft }
-                notes += published.compactMap { release in
-                    guard let version = SoftwareVersion(release.tag_name), version > current, version <= target,
-                          version != target || version.description == target.description,
-                          !release.prerelease || version.isPrerelease,
-                          includesPrereleases || (!release.prerelease && !version.isPrerelease) else { return nil }
-                    return release.notes
-                }
-                if releases.count < 30 {
-                    complete = true
-                    break
-                }
+            let includePrereleases = current.isPrerelease || target.isPrerelease
+            let notes = history.releases.compactMap { release -> (SoftwareVersion, ReleaseNotes)? in
+                guard !release.draft, let version = SoftwareVersion(release.tag_name),
+                      release.tag_name == "v\(version.description)",
+                      let page = URL(string: release.html_url),
+                      SoftwareUpdateReleaseResolver.matchesReleaseURL(page, repository: repository, suffix: "tag/\(release.tag_name)"),
+                      !release.prerelease || version.isPrerelease,
+                      includePrereleases || !version.isPrerelease,
+                      version.description == target.description || (version > current && version < target) else { return nil }
+                return (version, release.notes)
             }
-            notes.sort { (SoftwareVersion($0.version) ?? target) > (SoftwareVersion($1.version) ?? target) }
-            return .init(releases: notes, notice: complete ? nil : "仅显示最近取得的版本说明，更早变化可在发布页查看。")
+            guard notes.contains(where: { $0.0.description == target.description }) else {
+                throw ReleaseNotesError.unavailable("发布说明清单中没有 v\(target) 的记录，请前往发布页查看")
+            }
+            return .init(releases: notes.sorted { $0.0 > $1.0 }.map(\.1))
         }
     }
 
@@ -175,6 +167,12 @@ public struct ReleaseNotesService: ReleaseNotesServing {
     }
 
     private static func date(_ value: String) -> Date? { ISO8601DateFormatter().date(from: value) }
+
+    private struct ApplicationNotesFeed: Decodable {
+        let schemaVersion: Int
+        let repository: String
+        let releases: [GitHubNotes]
+    }
 
     private struct GitHubNotes: Decodable {
         let tag_name: String

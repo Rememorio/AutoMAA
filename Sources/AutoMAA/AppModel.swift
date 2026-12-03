@@ -1434,7 +1434,7 @@ final class AppModel: ObservableObject {
         applicationUpdateStartedAt = nil
         if applicationUpdateRecheckPending {
             // Wait for the old operation to exit before touching its manifest or starting another download.
-            let store = PreparedSoftwareUpdateStore(directories: directories)
+            let store = PreparedSoftwareUpdateStore(directories: directories, repository: applicationUpdateRepository)
             do {
                 if let prepared = try store.load(), !allowsApplicationUpdate(prepared.release) { store.clear() }
             } catch {

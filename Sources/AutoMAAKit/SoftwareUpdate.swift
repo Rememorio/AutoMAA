@@ -35,6 +35,7 @@ public struct SoftwareUpdateRelease: Codable, Equatable, Sendable {
     public let diskImage: SoftwareUpdateAsset
     public let checksum: SoftwareUpdateAsset
     public let publishedAt: Date?
+    public let diskImageSHA256: String?
 
     public var notes: ReleaseNotes {
         .init(version: version.description, body: releaseNotes, pageURL: pageURL, publishedAt: publishedAt)
@@ -47,7 +48,8 @@ public struct SoftwareUpdateRelease: Codable, Equatable, Sendable {
         pageURL: URL,
         diskImage: SoftwareUpdateAsset,
         checksum: SoftwareUpdateAsset,
-        publishedAt: Date? = nil
+        publishedAt: Date? = nil,
+        diskImageSHA256: String? = nil
     ) {
         self.version = version
         self.tagName = tagName
@@ -56,6 +58,7 @@ public struct SoftwareUpdateRelease: Codable, Equatable, Sendable {
         self.diskImage = diskImage
         self.checksum = checksum
         self.publishedAt = publishedAt
+        self.diskImageSHA256 = diskImageSHA256
     }
 }
 
@@ -79,12 +82,15 @@ public struct PreparedSoftwareUpdateStore: Sendable {
 
     public let directories: AppDirectories
 
-    public init(directories: AppDirectories) {
+    private let repository: String
+
+    public init(directories: AppDirectories, repository: String = SoftwareUpdateService.defaultRepository) {
         self.directories = directories
+        self.repository = repository
     }
 
     public func save(_ prepared: PreparedSoftwareUpdate) throws {
-        try SoftwareUpdateReleaseResolver.validate(prepared.release)
+        try SoftwareUpdateReleaseResolver.validate(prepared.release, repository: repository)
         try directories.prepare()
         try FileManager.default.createDirectory(at: updatesRoot, withIntermediateDirectories: true)
         let workingDirectory = prepared.workingDirectory.standardizedFileURL
@@ -106,7 +112,7 @@ public struct PreparedSoftwareUpdateStore: Sendable {
     public func load() throws -> PreparedSoftwareUpdate? {
         guard let data = try? Data(contentsOf: manifestURL) else { return nil }
         let manifest = try JSONDecoder().decode(Manifest.self, from: data)
-        try SoftwareUpdateReleaseResolver.validate(manifest.release)
+        try SoftwareUpdateReleaseResolver.validate(manifest.release, repository: repository)
         guard let workingDirectory = workingDirectory(named: manifest.workingDirectoryName) else {
             throw SoftwareUpdateError.invalidDownload("待安装更新目录无效")
         }
@@ -179,11 +185,11 @@ public enum SoftwareUpdateError: Equatable, LocalizedError, Sendable {
         case let .missingAssets(version):
             "v\(version) 缺少匹配的 DMG 或 SHA-256 文件"
         case .invalidDownloadURL:
-            "更新下载地址不是受信任的 GitHub HTTPS 地址"
+            "更新地址与配置的 GitHub 仓库或发布版本不匹配"
         case let .network(message):
-            "连接 GitHub 失败：\(message)"
+            "连接更新服务失败：\(message)"
         case let .httpStatus(status):
-            "GitHub 返回了 HTTP \(status)"
+            "更新服务返回了 HTTP \(status)"
         case let .invalidDownload(message):
             "下载的更新文件无效：\(message)"
         case .checksumFileInvalid:
@@ -211,6 +217,49 @@ public enum SoftwareUpdateError: Equatable, LocalizedError, Sendable {
 }
 
 public enum SoftwareUpdateReleaseResolver {
+    static func feedURL(repository: String) throws -> URL {
+        let parts = repository.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts[0].wholeMatch(of: /[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/) != nil,
+              parts[1].wholeMatch(of: /[A-Za-z0-9._-]+/) != nil, parts[1] != ".", parts[1] != "..",
+              let url = URL(string: "https://\(parts[0].lowercased()).github.io/\(parts[1])/updates/v1.json")
+        else { throw SoftwareUpdateError.invalidRelease("更新仓库名称无效") }
+        return url
+    }
+
+    static func newestFeedRelease(
+        from data: Data, repository: String, currentVersion: String, channel: SoftwareUpdateChannel
+    ) throws -> SoftwareUpdateRelease? {
+        let feed: SoftwareUpdateFeed
+        do {
+            feed = try JSONDecoder().decode(SoftwareUpdateFeed.self, from: data)
+        } catch {
+            throw SoftwareUpdateError.invalidRelease("无法读取更新清单")
+        }
+        guard feed.schemaVersion == 1 else { throw SoftwareUpdateError.invalidRelease("不支持的更新清单版本") }
+        guard feed.repository.caseInsensitiveCompare(repository) == .orderedSame else {
+            throw SoftwareUpdateError.invalidRelease("更新清单的仓库与本应用不匹配")
+        }
+        guard let current = SoftwareVersion(currentVersion) else {
+            throw SoftwareUpdateError.invalidCurrentVersion(currentVersion)
+        }
+        var selected: SoftwareUpdateRelease?
+        var tags: Set<String> = []
+        for response in feed.releases {
+            guard !response.draft, let version = SoftwareVersion(response.tagName),
+                  response.prerelease == version.isPrerelease, tags.insert(response.tagName).inserted else {
+                throw SoftwareUpdateError.invalidRelease("清单中的版本号或发布状态无效")
+            }
+            let candidate = try release(from: response, version: version, repository: repository)
+            guard candidate.diskImageSHA256 != nil else {
+                throw SoftwareUpdateError.invalidRelease("更新清单缺少 DMG 的 SHA-256")
+            }
+            if channel.accepts(candidate), version > current, selected.map({ version > $0.version }) ?? true {
+                selected = candidate
+            }
+        }
+        return selected
+    }
+
     public static func newerRelease(
         from data: Data, currentVersion: String, channel: SoftwareUpdateChannel = .stable
     ) throws -> SoftwareUpdateRelease? {
@@ -265,7 +314,10 @@ public enum SoftwareUpdateReleaseResolver {
         return nil
     }
 
-    private static func release(from response: GitHubReleaseResponse, version: SoftwareVersion) throws -> SoftwareUpdateRelease {
+    private static func release(
+        from response: GitHubReleaseResponse, version: SoftwareVersion,
+        repository: String = SoftwareUpdateService.defaultRepository
+    ) throws -> SoftwareUpdateRelease {
         let diskImageName = "AutoMAA-\(version)-macOS-arm64.dmg"
         let checksumName = "\(diskImageName).sha256"
         guard let diskImage = response.assets.first(where: { $0.name == diskImageName }),
@@ -273,14 +325,20 @@ public enum SoftwareUpdateReleaseResolver {
         else {
             throw SoftwareUpdateError.missingAssets(version.description)
         }
+        guard response.assets.filter({ $0.name == diskImageName || $0.name == checksumName }).count == 2 else {
+            throw SoftwareUpdateError.invalidRelease("同一版本有重名的更新附件")
+        }
         guard let pageURL = URL(string: response.htmlURL),
               let diskImageURL = URL(string: diskImage.browserDownloadURL),
-              let checksumURL = URL(string: checksum.browserDownloadURL),
-              isTrustedGitHubURL(pageURL),
-              isTrustedGitHubURL(diskImageURL),
-              isTrustedGitHubURL(checksumURL)
+              let checksumURL = URL(string: checksum.browserDownloadURL)
         else {
             throw SoftwareUpdateError.invalidDownloadURL
+        }
+        let sha256 = try diskImage.digest.map { digest in
+            guard digest.hasPrefix("sha256:") else {
+                throw SoftwareUpdateError.invalidRelease("DMG 摘要格式无效")
+            }
+            return String(digest.dropFirst("sha256:".count))
         }
         let release = SoftwareUpdateRelease(
             version: version,
@@ -289,23 +347,29 @@ public enum SoftwareUpdateReleaseResolver {
             pageURL: pageURL,
             diskImage: SoftwareUpdateAsset(name: diskImage.name, size: diskImage.size, downloadURL: diskImageURL),
             checksum: SoftwareUpdateAsset(name: checksum.name, size: checksum.size, downloadURL: checksumURL),
-            publishedAt: response.publishedAt.flatMap { ISO8601DateFormatter().date(from: $0) }
+            publishedAt: response.publishedAt.flatMap { ISO8601DateFormatter().date(from: $0) },
+            diskImageSHA256: sha256
         )
-        try validate(release)
+        try validate(release, repository: repository)
         return release
     }
 
-    static func validate(_ release: SoftwareUpdateRelease) throws {
+    static func validate(_ release: SoftwareUpdateRelease, repository: String = SoftwareUpdateService.defaultRepository) throws {
+        _ = try feedURL(repository: repository)
         let diskImageName = "AutoMAA-\(release.version)-macOS-arm64.dmg"
-        guard SoftwareVersion(release.tagName)?.description == release.version.description,
+        guard release.tagName == "v\(release.version)",
               release.diskImage.name == diskImageName,
               release.checksum.name == "\(diskImageName).sha256"
         else {
             throw SoftwareUpdateError.invalidRelease("版本号或附件名称不匹配")
         }
-        guard isTrustedGitHubURL(release.pageURL),
-              isTrustedGitHubURL(release.diskImage.downloadURL),
-              isTrustedGitHubURL(release.checksum.downloadURL)
+        if let sha256 = release.diskImageSHA256, sha256.wholeMatch(of: /[0-9a-f]{64}/) == nil {
+            throw SoftwareUpdateError.invalidRelease("DMG 的 SHA-256 格式无效")
+        }
+        let download = "download/\(release.tagName)/"
+        guard matchesReleaseURL(release.pageURL, repository: repository, suffix: "tag/\(release.tagName)"),
+              matchesReleaseURL(release.diskImage.downloadURL, repository: repository, suffix: download + diskImageName),
+              matchesReleaseURL(release.checksum.downloadURL, repository: repository, suffix: download + release.checksum.name)
         else {
             throw SoftwareUpdateError.invalidDownloadURL
         }
@@ -316,8 +380,12 @@ public enum SoftwareUpdateReleaseResolver {
         }
     }
 
-    static func isTrustedGitHubURL(_ url: URL) -> Bool {
-        url.scheme == "https" && ["github.com", "api.github.com"].contains(url.host?.lowercased() ?? "")
+    static func matchesReleaseURL(_ url: URL, repository: String, suffix: String) -> Bool {
+        // GitHub percent-encodes the plus in some release URLs with SemVer build metadata.
+        let address = url.absoluteString.replacingOccurrences(of: "%2B", with: "+", options: .caseInsensitive)
+        let base = "https://github.com/\(repository)/"
+        return address.prefix(base.count).caseInsensitiveCompare(base) == .orderedSame
+            && address.dropFirst(base.count) == "releases/\(suffix)"
     }
 }
 
@@ -384,11 +452,12 @@ public actor SoftwareUpdateService: SoftwareUpdateServing {
         session = URLSession(configuration: configuration)
     }
 
-    init(currentVersion: String, session: URLSession, applicationValidator: SoftwareUpdateApplicationValidator = .init(),
+    init(currentVersion: String, session: URLSession, repository: String = defaultRepository,
+         applicationValidator: SoftwareUpdateApplicationValidator = .init(),
          commandRunner: any CommandRunning = CommandRunner(),
          cachedValidationTimeout: TimeInterval = UpdatePolicy.cachedApplicationValidationTimeout) {
         self.currentVersion = currentVersion
-        self.repository = Self.defaultRepository
+        self.repository = repository
         self.session = session
         self.applicationValidator = applicationValidator
         self.commandRunner = commandRunner
@@ -402,52 +471,24 @@ public actor SoftwareUpdateService: SoftwareUpdateServing {
     }
 
     private func checkRelease(channel: SoftwareUpdateChannel) async throws -> SoftwareUpdateRelease? {
-        let repositoryParts = repository.split(separator: "/", omittingEmptySubsequences: false)
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
-        guard repositoryParts.count == 2,
-              repositoryParts.allSatisfy({ !$0.isEmpty && $0.unicodeScalars.allSatisfy(allowed.contains) }),
-              let baseURL = URL(string: "https://api.github.com/repos/\(repository)/releases")
-        else {
-            throw SoftwareUpdateError.invalidDownloadURL
-        }
-        if channel == .stable {
-            let data = try await releaseData(at: baseURL.appending(path: "latest"))
-            return try SoftwareUpdateReleaseResolver.newerRelease(from: data, currentVersion: currentVersion)
-        }
-        var releases: [GitHubReleaseResponse] = []
-        for page in 1...10 {
-            try Task.checkCancellation()
-            let url = baseURL.appending(queryItems: [.init(name: "per_page", value: "100"), .init(name: "page", value: String(page))])
-            let data = try await releaseData(at: url)
-            let batch = try JSONDecoder().decode([GitHubReleaseResponse].self, from: data)
-            releases += batch
-            if batch.count < 100 {
-                return try SoftwareUpdateReleaseResolver.newestRelease(from: releases, currentVersion: currentVersion, channel: channel)
-            }
-        }
-        throw SoftwareUpdateError.invalidRelease("发布记录过多，无法确认最新版本，请在发布页查看")
-    }
-
-    private func releaseData(at url: URL) async throws -> Data {
+        let url = try SoftwareUpdateReleaseResolver.feedURL(repository: repository)
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: UpdatePolicy.checkTimeout)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("AutoMAA/\(currentVersion)", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw SoftwareUpdateError.network("未收到 HTTP 响应")
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            throw SoftwareUpdateError.httpStatus(http.statusCode)
-        }
-        return data
+        let data = try await fetchFeed(for: request)
+        return try SoftwareUpdateReleaseResolver.newestFeedRelease(
+            from: data, repository: repository, currentVersion: currentVersion, channel: channel
+        )
     }
 
     public func prepare(
         _ release: SoftwareUpdateRelease, directories: AppDirectories, channel: SoftwareUpdateChannel = .stable,
         progress: @escaping @Sendable (UpdateProgress) async -> Void
     ) async throws -> PreparedSoftwareUpdate {
-        try SoftwareUpdateReleaseResolver.validate(release)
+        try SoftwareUpdateReleaseResolver.validate(release, repository: repository)
+        guard let digest = release.diskImageSHA256 else {
+            throw SoftwareUpdateError.invalidRelease("更新清单缺少 DMG 的 SHA-256")
+        }
         guard channel.allows(release, currentVersion: currentVersion) else {
             throw SoftwareUpdateError.invalidRelease("候选版本不符合当前更新通道或没有更新")
         }
@@ -471,17 +512,15 @@ public actor SoftwareUpdateService: SoftwareUpdateServing {
         do {
             let checksumURL = workingDirectory.appending(path: release.checksum.name)
             let diskImageURL = workingDirectory.appending(path: release.diskImage.name)
-            try await UpdateDeadline(timeout: UpdatePolicy.packageTimeout).perform(operation: "下载 AutoMAA 更新附件") {
+            let expected = try await UpdateDeadline(timeout: UpdatePolicy.packageTimeout).perform(operation: "下载 AutoMAA 更新附件") {
                 try await self.download(release.checksum, to: checksumURL, message: "正在下载校验文件…", progress: progress)
+                let expected = try SoftwareUpdateVerifier.expectedSHA256(from: Data(contentsOf: checksumURL), fileName: release.diskImage.name)
+                guard digest == expected else { throw SoftwareUpdateError.checksumMismatch }
                 try await self.download(release.diskImage, to: diskImageURL, message: "正在下载 AutoMAA 更新包…", progress: progress)
+                return expected
             }
             await progress(.init(message: "下载完成，正在校验更新包…"))
 
-            let checksumData = try Data(contentsOf: checksumURL)
-            let expected = try SoftwareUpdateVerifier.expectedSHA256(
-                from: checksumData,
-                fileName: release.diskImage.name
-            )
             let actual = try SoftwareUpdateVerifier.sha256(of: diskImageURL, observeCancellation: true)
             guard expected == actual else { throw SoftwareUpdateError.checksumMismatch }
 
@@ -498,7 +537,7 @@ public actor SoftwareUpdateService: SoftwareUpdateServing {
                 applicationURL: stagedApplication,
                 workingDirectory: workingDirectory
             )
-            try PreparedSoftwareUpdateStore(directories: directories).save(prepared)
+            try PreparedSoftwareUpdateStore(directories: directories, repository: repository).save(prepared)
             return prepared
         } catch {
             try? FileManager.default.removeItem(at: workingDirectory)
@@ -509,7 +548,7 @@ public actor SoftwareUpdateService: SoftwareUpdateServing {
 
     public func restorePreparedUpdate(directories: AppDirectories, channel: SoftwareUpdateChannel = .stable) async throws -> PreparedSoftwareUpdate? {
         try Task.checkCancellation()
-        let store = PreparedSoftwareUpdateStore(directories: directories)
+        let store = PreparedSoftwareUpdateStore(directories: directories, repository: repository)
         let prepared: PreparedSoftwareUpdate
         do {
             guard let stored = try store.load() else { return nil }
@@ -621,11 +660,24 @@ public actor SoftwareUpdateService: SoftwareUpdateServing {
         try FileManager.default.moveItem(at: temporaryURL, to: destination)
     }
 
-    private func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+    private func fetchFeed(for request: URLRequest) async throws -> Data {
         var lastError: Error = SoftwareUpdateError.network("未知网络错误")
         for attempt in 0..<UpdatePolicy.maximumAttempts {
             do {
-                return try await session.data(for: request)
+                let (bytes, response) = try await session.bytes(for: request)
+                defer { bytes.task.cancel() }
+                guard let http = response as? HTTPURLResponse else { throw SoftwareUpdateError.network("未收到 HTTP 响应") }
+                guard (200..<300).contains(http.statusCode) else { throw SoftwareUpdateError.httpStatus(http.statusCode) }
+                let limit = 1_024 * 1_024
+                guard http.expectedContentLength <= limit else { throw SoftwareUpdateError.invalidRelease("更新清单过大") }
+                var body = Data()
+                for try await byte in bytes {
+                    guard body.count < limit else { throw SoftwareUpdateError.invalidRelease("更新清单过大") }
+                    body.append(byte)
+                }
+                return body
+            } catch let error as SoftwareUpdateError {
+                throw error
             } catch {
                 if Task.isCancelled || (error as? URLError)?.code == .cancelled {
                     throw CancellationError()
@@ -935,15 +987,23 @@ public struct SoftwareUpdateResultStore: Sendable {
     }
 }
 
+private struct SoftwareUpdateFeed: Decodable {
+    let schemaVersion: Int
+    let repository: String
+    let releases: [GitHubReleaseResponse]
+}
+
 private struct GitHubReleaseResponse: Decodable {
     struct Asset: Decodable {
         let name: String
         let size: Int
         let browserDownloadURL: String
+        let digest: String?
 
         enum CodingKeys: String, CodingKey {
             case name
             case size
+            case digest
             case browserDownloadURL = "browser_download_url"
         }
     }

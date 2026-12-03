@@ -36,9 +36,17 @@ struct ApplicationUpdateView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if case let .failed(message, _) = model.applicationUpdateState {
-                        Label(message, systemImage: "exclamationmark.circle")
-                            .font(.callout).foregroundStyle(.red).textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label(message, systemImage: "exclamationmark.circle")
+                                .font(.callout).foregroundStyle(.red).textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let date = model.applicationUpdateCheckedAt {
+                                Text("上次成功检查于 \(date.formatted(date: .abbreviated, time: .shortened))")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Link("打开发布页", destination: model.repositoryURL.appending(path:
+                                model.configuration.applicationUpdates.receivesPrereleaseUpdates ? "releases" : "releases/latest"))
+                        }
                     }
                     if let notice = model.applicationUpdateNotice {
                         Text(notice).font(.callout).foregroundStyle(.secondary)

@@ -73,7 +73,7 @@ final class SoftwareUpdateTests: XCTestCase {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let service = updateService(routes: ["/asset": Data([1, 2, 3])])
+        let service = updateService(routes: ["https://update.invalid/asset": Data([1, 2, 3])])
         let asset = SoftwareUpdateAsset(name: "asset", size: 3, downloadURL: URL(string: "https://update.invalid/asset")!)
         try await service.downloadOnce(asset, to: root.appending(path: "asset")) { _ in }
         XCTAssertEqual(ReleaseUpdateURLProtocol.state.lastRequestTimeout, UpdatePolicy.downloadStallTimeout)
@@ -236,25 +236,141 @@ final class SoftwareUpdateTests: XCTestCase {
             currentVersion: "0.16.0-beta.1+build.1", channel: .preview))
     }
 
-    func testStableServiceUsesLatestEndpoint() async throws {
-        let path = "/repos/Rememorio/AutoMAA/releases/latest"
-        let service = updateService(routes: [path: releaseJSON(version: "0.16.0")])
-        let release = try await service.check()
-        XCTAssertEqual(release?.version.description, "0.16.0")
-        XCTAssertEqual(ReleaseUpdateURLProtocol.state.requestedPaths(), [path])
+    func testBothChannelsUseTheConfiguredPagesFeedAndSelectBySemanticVersion() async throws {
+        let repo = "Example-Owner/Fork"
+        let url = "https://example-owner.github.io/Fork/updates/v1.json"
+        let releases = [releaseObject(version: "0.17.0-beta.2", prerelease: true, repository: repo),
+                        releaseObject(version: "0.16.0", repository: repo),
+                        releaseObject(version: "0.17.0-beta.10", prerelease: true, repository: repo)]
+        let service = updateService(routes: [url: try feedData(releases, repository: repo)], repository: repo)
+        let stable = try await service.check(channel: .stable)
+        let preview = try await service.check(channel: .preview)
+        XCTAssertEqual(stable?.version.description, "0.16.0")
+        XCTAssertEqual(preview?.version.description, "0.17.0-beta.10")
+        XCTAssertEqual(preview?.diskImageSHA256, String(repeating: "a", count: 64))
+        XCTAssertEqual(ReleaseUpdateURLProtocol.state.requestedURLs(), [url, url])
     }
 
-    func testPreviewServiceReadsAllPagesBeforeChoosingVersion() async throws {
-        let base = "/repos/Rememorio/AutoMAA/releases"
-        let firstPage = Array(repeating: releaseObject(version: "0.16.0-beta.2", prerelease: true), count: 100)
-        let secondPage = [releaseObject(version: "0.16.0-beta.10", prerelease: true), releaseObject(version: "0.16.0-rc.1", prerelease: true)]
-        let service = updateService(routes: [
-            "\(base)?per_page=100&page=1": try JSONSerialization.data(withJSONObject: firstPage),
-            "\(base)?per_page=100&page=2": try JSONSerialization.data(withJSONObject: secondPage),
-        ])
-        let release = try await service.check(channel: .preview)
-        XCTAssertEqual(release?.version.description, "0.16.0-rc.1")
-        XCTAssertEqual(ReleaseUpdateURLProtocol.state.requestedPaths(), ["\(base)?per_page=100&page=1", "\(base)?per_page=100&page=2"])
+    func testFeedRejectsInvalidRepositorySchemaAndReleaseMetadata() throws {
+        let valid = releaseObject(version: "0.16.0")
+        let invalidDraft = releaseObject(version: "0.16.0", draft: true)
+        let invalidChannel = releaseObject(version: "0.16.0-rc.1")
+        for data in try [feedData([valid], repository: "Example/Fork"), feedData([valid], schemaVersion: 2),
+                         feedData([invalidDraft]), feedData([invalidChannel]), feedData([valid, valid]), Data("{}".utf8)] {
+            XCTAssertThrowsError(try SoftwareUpdateReleaseResolver.newestFeedRelease(from: data,
+                repository: SoftwareUpdateService.defaultRepository, currentVersion: "1.0.0", channel: .stable))
+        }
+        for repo in ["Example/..", "Example/other/repo", "Example/R?repo", "invalid.host/Test"] {
+            XCTAssertThrowsError(try SoftwareUpdateReleaseResolver.feedURL(repository: repo))
+        }
+        XCTAssertNil(try SoftwareUpdateReleaseResolver.newestFeedRelease(from: feedData([]),
+            repository: SoftwareUpdateService.defaultRepository, currentVersion: "0.1.0", channel: .preview))
+    }
+
+    func testFeedRequiresCanonicalReleaseAndAssetLocationsAndSHA256() throws {
+        let valid = releaseObject(version: "0.16.0+build.1")
+        let assets = try XCTUnwrap(valid["assets"] as? [[String: Any]])
+        let location = try XCTUnwrap(assets.first?["browser_download_url"] as? String)
+        var cases: [[String: Any]] = []
+        for field in ["html_url", "browser_download_url"] {
+            let original = field == "html_url" ? try XCTUnwrap(valid[field] as? String) : location
+            for address in [original.replacingOccurrences(of: "Rememorio/", with: "AnotherOwner/"),
+                            original.replacingOccurrences(of: "v0.16.0", with: "v0.16.1"),
+                            original + "?redirect=elsewhere", original + "/other"] {
+                var candidate = valid
+                if field == "html_url" { candidate[field] = address }
+                else {
+                    var changed = assets
+                    changed[0][field] = address
+                    candidate["assets"] = changed
+                }
+                cases.append(candidate)
+            }
+        }
+        for digest in [nil, "", "sha256:abc", "sha512:" + String(repeating: "a", count: 64),
+                       "sha256:" + String(repeating: "A", count: 64)] as [String?] {
+            var candidate = valid
+            var changed = assets
+            changed[0]["digest"] = digest
+            candidate["assets"] = changed
+            cases.append(candidate)
+        }
+        for candidate in cases {
+            XCTAssertThrowsError(try SoftwareUpdateReleaseResolver.newestFeedRelease(from: feedData([candidate]),
+                repository: SoftwareUpdateService.defaultRepository, currentVersion: "0.15.10", channel: .stable))
+        }
+        var escaped = valid
+        var changed = assets
+        changed[0]["browser_download_url"] = location.replacingOccurrences(of: "+", with: "%2B")
+        escaped["assets"] = changed
+        XCTAssertNotNil(try SoftwareUpdateReleaseResolver.newestFeedRelease(from: feedData([escaped]),
+            repository: SoftwareUpdateService.defaultRepository, currentVersion: "0.15.10", channel: .stable))
+    }
+
+    func testHTTPFailureAndOversizedFeedNeverFallBackToTheRESTAPI() async throws {
+        let url = try SoftwareUpdateReleaseResolver.feedURL(repository: SoftwareUpdateService.defaultRepository).absoluteString
+        for (routes, expected) in [([String: Data](), SoftwareUpdateError.httpStatus(404)),
+                                   ([url: Data(repeating: 0, count: 1_024 * 1_024 + 1)], .invalidRelease("更新清单过大"))] {
+            let service = updateService(routes: routes)
+            do {
+                _ = try await service.check()
+                XCTFail("Invalid feed must not be reported as up to date")
+            } catch { XCTAssertEqual(error as? SoftwareUpdateError, expected) }
+            XCTAssertEqual(ReleaseUpdateURLProtocol.state.requestedURLs(), [url])
+        }
+    }
+
+    func testPreparationChecksBothTheCompanionChecksumAndTheDownloadedDMGAgainstTheFeed() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directories = AppDirectories(root: root)
+        let bytes = Data([1, 2, 3])
+        let feedHash = String(repeating: "a", count: 64)
+        var candidate = releaseObject(version: "0.16.0")
+        var assets = try XCTUnwrap(candidate["assets"] as? [[String: Any]])
+        let filename = try XCTUnwrap(assets[0]["name"] as? String)
+        let imageURL = try XCTUnwrap(assets[0]["browser_download_url"] as? String)
+        let checksumURL = try XCTUnwrap(assets[1]["browser_download_url"] as? String)
+        for checksumHash in [String(repeating: "b", count: 64), feedHash] {
+            let checksum = Data("\(checksumHash)  \(filename)\n".utf8)
+            assets[0]["size"] = bytes.count
+            assets[1]["size"] = checksum.count
+            candidate["assets"] = assets
+            let release = try XCTUnwrap(SoftwareUpdateReleaseResolver.newestFeedRelease(from: feedData([candidate]),
+                repository: SoftwareUpdateService.defaultRepository, currentVersion: "0.15.10", channel: .stable))
+            let service = updateService(routes: [checksumURL: checksum, imageURL: bytes])
+            do {
+                _ = try await service.prepare(release, directories: directories) { _ in }
+                XCTFail("Feed, checksum attachment and downloaded file must agree")
+            } catch { XCTAssertEqual(error as? SoftwareUpdateError, .checksumMismatch) }
+            XCTAssertEqual(ReleaseUpdateURLProtocol.state.requestedURLs(), checksumHash == feedHash ? [checksumURL, imageURL] : [checksumURL])
+            XCTAssertNil(try PreparedSoftwareUpdateStore(directories: directories).load())
+        }
+    }
+
+    func testCachedLegacyManifestUsesConfiguredRepositoryBeforeRevalidation() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directories = AppDirectories(root: root)
+        let stored = try storeTestApplication(in: directories)
+        let file = root.appending(path: "Updates/prepared-update.json")
+        var manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var release = try XCTUnwrap(manifest["release"] as? [String: Any])
+        XCTAssertNotNil(release.removeValue(forKey: "diskImageSHA256"))
+        manifest["release"] = release
+        try JSONSerialization.data(withJSONObject: manifest).write(to: file)
+        let restored = try await updateService(routes: [:]).restorePreparedUpdate(directories: directories)
+        XCTAssertEqual(restored?.applicationURL, stored.applicationURL)
+        XCTAssertNil(restored?.release.diskImageSHA256)
+        let fork = updateService(routes: [:], repository: "Other/AutoMAA")
+        let rejected = try await fork.restorePreparedUpdate(directories: directories)
+        XCTAssertNil(rejected)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stored.workingDirectory.path))
+        do {
+            _ = try await fork.prepare(stored.release, directories: directories) { _ in }
+            XCTFail("A fork must not download another repository's package")
+        } catch { XCTAssertEqual(error as? SoftwareUpdateError, .invalidDownloadURL) }
+        XCTAssertTrue(ReleaseUpdateURLProtocol.state.requestedURLs().isEmpty)
     }
 
     func testStableRestorationRemovesPreviouslyPreparedPreview() async throws {
@@ -273,7 +389,7 @@ final class SoftwareUpdateTests: XCTestCase {
         XCTAssertNil(restored)
         XCTAssertNil(try store.load())
         XCTAssertFalse(FileManager.default.fileExists(atPath: workingDirectory.path))
-        XCTAssertTrue(ReleaseUpdateURLProtocol.state.requestedPaths().isEmpty)
+        XCTAssertTrue(ReleaseUpdateURLProtocol.state.requestedURLs().isEmpty)
     }
 
     func testIncompleteLocalChecksKeepCandidateForSuccessfulRevalidation() async throws {
@@ -300,7 +416,7 @@ final class SoftwareUpdateTests: XCTestCase {
         }
         let restored = try await updateService(routes: [:]).restorePreparedUpdate(directories: directories)
         XCTAssertEqual(restored, prepared)
-        XCTAssertTrue(ReleaseUpdateURLProtocol.state.requestedPaths().isEmpty)
+        XCTAssertTrue(ReleaseUpdateURLProtocol.state.requestedURLs().isEmpty)
     }
 
     func testOverallLocalValidationDeadlineKeepsCachedCandidate() async throws {
@@ -354,27 +470,33 @@ final class SoftwareUpdateTests: XCTestCase {
         return prepared
     }
 
+    private func feedData(_ releases: [[String: Any]], repository: String = SoftwareUpdateService.defaultRepository,
+                          schemaVersion: Int = 1) throws -> Data {
+        try JSONSerialization.data(withJSONObject: ["schemaVersion": schemaVersion, "repository": repository, "releases": releases])
+    }
+
     private func releaseJSON(version: String, host: String = "github.com", prerelease: Bool = false) -> Data {
         try! JSONSerialization.data(withJSONObject: releaseObject(version: version, host: host, prerelease: prerelease))
     }
 
     private func releaseObject(version: String, host: String = "github.com", prerelease: Bool = false,
-                               draft: Bool = false, hasAssets: Bool = true) -> [String: Any] {
+                               draft: Bool = false, hasAssets: Bool = true, repository: String = SoftwareUpdateService.defaultRepository) -> [String: Any] {
         let fileName = "AutoMAA-\(version)-macOS-arm64.dmg"
-        return ["tag_name": "v\(version)", "html_url": "https://github.com/Rememorio/AutoMAA/releases/tag/v\(version)",
+        return ["tag_name": "v\(version)", "html_url": "https://github.com/\(repository)/releases/tag/v\(version)",
                 "body": "更新说明", "draft": draft, "prerelease": prerelease,
                 "assets": hasAssets ? [
-                    ["name": fileName, "size": 4096, "browser_download_url": "https://\(host)/Rememorio/AutoMAA/releases/download/v\(version)/\(fileName)"],
-                    ["name": "\(fileName).sha256", "size": 96, "browser_download_url": "https://github.com/Rememorio/AutoMAA/releases/download/v\(version)/\(fileName).sha256"],
+                    ["name": fileName, "size": 4096, "digest": "sha256:" + String(repeating: "a", count: 64), "browser_download_url": "https://\(host)/\(repository)/releases/download/v\(version)/\(fileName)"],
+                    ["name": "\(fileName).sha256", "size": 96, "browser_download_url": "https://github.com/\(repository)/releases/download/v\(version)/\(fileName).sha256"],
                 ] : []]
     }
 
-    private func updateService(routes: [String: Data], validationCommands: LocalValidationCommands = .init(),
+    private func updateService(routes: [String: Data], repository: String = SoftwareUpdateService.defaultRepository,
+                               validationCommands: LocalValidationCommands = .init(),
                                cachedValidationTimeout: TimeInterval = UpdatePolicy.cachedApplicationValidationTimeout) -> SoftwareUpdateService {
         ReleaseUpdateURLProtocol.state.install(routes)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ReleaseUpdateURLProtocol.self]
-        return SoftwareUpdateService(currentVersion: "0.15.10", session: URLSession(configuration: configuration),
+        return SoftwareUpdateService(currentVersion: "0.15.10", session: URLSession(configuration: configuration), repository: repository,
             applicationValidator: .init(commandRunner: validationCommands), cachedValidationTimeout: cachedValidationTimeout)
     }
 
@@ -436,13 +558,13 @@ private final class ReleaseUpdateProtocolState: @unchecked Sendable {
     func response(_ request: URLRequest) -> Data? {
         lock.withLock {
             guard let url = request.url else { return nil }
-            let key = url.path + (url.query.map { "?" + $0 } ?? "")
+            let key = url.absoluteString
             requests.append(key)
             timeout = request.timeoutInterval
             return routes[key]
         }
     }
-    func requestedPaths() -> [String] { lock.withLock { requests } }
+    func requestedURLs() -> [String] { lock.withLock { requests } }
 }
 
 private final class ReleaseUpdateURLProtocol: URLProtocol, @unchecked Sendable {
@@ -450,11 +572,14 @@ private final class ReleaseUpdateURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        guard let data = Self.state.response(request), let url = request.url else {
+        guard let url = request.url else {
             client?.urlProtocol(self, didFailWithError: URLError(.resourceUnavailable))
             return
         }
-        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Length": "\(data.count)"])!
+        let routed = Self.state.response(request)
+        let data = routed ?? Data()
+        let response = HTTPURLResponse(url: url, statusCode: routed == nil ? 404 : 200, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Length": "\(data.count)"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)

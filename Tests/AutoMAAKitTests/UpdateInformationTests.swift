@@ -169,10 +169,10 @@ private final class NotesURLProtocol: URLProtocol, @unchecked Sendable {
 final class ReleaseNotesServiceTests: XCTestCase {
     func testCurrentPrereleaseNotesUseTheExactTagWithoutRequiringAssets() async throws {
         let version = "0.16.0-beta.1"
-        let service = try service(routes: ["/repos/example/utility/releases/tags/v\(version)": release(version, prerelease: true)])
+        let service = try applicationService([release(version, prerelease: true)])
         let result = try await service.application(repository: "example/utility", from: version, through: version)
         XCTAssertEqual(result.releases.map(\.version), [version])
-        XCTAssertEqual(NotesURLProtocol.state.requestedPaths(), ["/repos/example/utility/releases/tags/v\(version)"])
+        XCTAssertEqual(NotesURLProtocol.state.requestedPaths(), ["/utility/updates/notes-v1.json"])
     }
 
     func testBetaToStableNotesIncludeOnlyNewerPrereleasesAndTargetStable() async throws {
@@ -181,7 +181,7 @@ final class ReleaseNotesServiceTests: XCTestCase {
         let releases = [release("0.16.0-beta.10", prerelease: true), release("0.17.0-beta.1", prerelease: true),
                         release("0.16.0-beta.1", prerelease: true), release("0.16.0"), draft,
                         release("0.16.0-rc.1", prerelease: true), release("0.15.10")]
-        let service = try service(routes: ["/repos/example/utility/releases": releases])
+        let service = try applicationService(releases)
         let result = try await service.application(repository: "example/utility", from: "0.16.0-beta.1", through: "0.16.0")
         XCTAssertEqual(result.releases.map(\.version), ["0.16.0", "0.16.0-rc.1", "0.16.0-beta.10"])
     }
@@ -189,16 +189,17 @@ final class ReleaseNotesServiceTests: XCTestCase {
     func testStableToStableNotesExcludeSemanticPrereleasesEvenWithIncorrectFlag() async throws {
         let releases = [release("0.16.0-beta.1"), release("0.16.0-rc.1", prerelease: true),
                         release("0.16.0"), release("0.15.11")]
-        let service = try service(routes: ["/repos/example/utility/releases": releases])
+        let service = try applicationService(releases)
         let result = try await service.application(repository: "example/utility", from: "0.15.10", through: "0.16.0")
         XCTAssertEqual(result.releases.map(\.version), ["0.16.0", "0.15.11"])
     }
 
     func testUpgradeNotesRequireExactIdentityForTargetVersionMetadata() async throws {
         let target = "0.16.0-beta.1+build.1"
-        let releases = [release("0.16.0-beta.1+build.2", prerelease: true),
-                        release(target, prerelease: true), release("0.15.11")]
-        let service = try service(routes: ["/repos/example/utility/releases": releases])
+        var targetRelease = release(target, prerelease: true)
+        targetRelease["html_url"] = "https://github.com/example/utility/releases/tag/v0.16.0-beta.1%2Bbuild.1"
+        let releases = [release("0.16.0-beta.1+build.2", prerelease: true), targetRelease, release("0.15.11")]
+        let service = try applicationService(releases)
         let result = try await service.application(repository: "example/utility", from: "0.15.10", through: target)
         XCTAssertEqual(result.releases.map(\.version), [target, "0.15.11"])
     }
@@ -208,7 +209,7 @@ final class ReleaseNotesServiceTests: XCTestCase {
         var draft = release(version, prerelease: true)
         draft["draft"] = true
         for response in [release("0.16.0-beta.2", prerelease: true), release("0.16.0-beta.1+build.2", prerelease: true), draft] {
-            let service = try service(routes: ["/repos/example/utility/releases/tags/v\(version)": response])
+            let service = try applicationService([response])
             do {
                 _ = try await service.application(repository: "example/utility", from: version, through: version)
                 XCTFail("发布说明必须对应所选完整版本")
@@ -218,14 +219,14 @@ final class ReleaseNotesServiceTests: XCTestCase {
 
     func testApplicationHistoryIncludesOnlyTheUpgradeRange() async throws {
         let releases = [release("1.3.0"), release("1.2.1"), release("1.2.0"), release("1.1.0"), release("1.2.2", prerelease: true)]
-        let service = try service(routes: ["/repos/example/utility/releases": releases])
+        let service = try applicationService(releases)
         let result = try await service.application(repository: "example/utility", from: "1.1.0", through: "1.2.1")
         XCTAssertEqual(result.releases.map(\.version), ["1.2.1", "1.2.0"])
         XCTAssertNil(result.notice)
     }
 
     func testCurrentVersionNotesDoNotRequireDownloadAssets() async throws {
-        let service = try service(routes: ["/repos/example/utility/releases/tags/v1.2.0": release("1.2.0")])
+        let service = try applicationService([release("1.2.0")])
         let result = try await service.application(repository: "example/utility", from: "1.2.0", through: "1.2.0")
         XCTAssertEqual(result.releases.first?.body, "### 修复\n- 版本 1.2.0 的变化")
         XCTAssertNotNil(result.releases.first?.publishedAt)
@@ -233,11 +234,23 @@ final class ReleaseNotesServiceTests: XCTestCase {
 
     func testCurrentVersionNotesRejectMismatchedTagsAndPrereleases() async throws {
         for response in [release("1.3.0"), release("1.2.0", prerelease: true)] {
-            let service = try service(routes: ["/repos/example/utility/releases/tags/v1.2.0": response])
+            let service = try applicationService([response])
             do {
                 _ = try await service.application(repository: "example/utility", from: "1.2.0", through: "1.2.0")
                 XCTFail("正式版本说明不能替换成其他版本")
             } catch {}
+        }
+    }
+
+    func testApplicationNotesRejectForeignFeedAndReleaseLinks() async throws {
+        var foreign = release("1.2.0")
+        foreign["html_url"] = "https://github.com/another/utility/releases/tag/v1.2.0"
+        for service in [try applicationService([release("1.2.0")], repository: "another/utility"),
+                        try applicationService([foreign]), try applicationService([release("1.2.0")], schema: 2)] {
+            do {
+                _ = try await service.application(repository: "example/utility", from: "1.1.0", through: "1.2.0")
+                XCTFail("清单、仓库和目标发布页必须匹配")
+            } catch is ReleaseNotesError {}
         }
     }
 
@@ -288,6 +301,11 @@ final class ReleaseNotesServiceTests: XCTestCase {
         ["tag_name": "v\(version)", "body": "### 修复\n- 版本 \(version) 的变化", "html_url": "https://github.com/example/utility/releases/tag/v\(version)",
          "published_at": "2026-01-02T00:00:00Z", "draft": false, "prerelease": prerelease]
     }
+    private func applicationService(_ releases: [[String: Any]], repository: String = "example/utility",
+                                    schema: Int = 1) throws -> ReleaseNotesService {
+        try service(routes: ["/utility/updates/notes-v1.json": ["schemaVersion": schema, "repository": repository, "releases": releases]])
+    }
+
     private func service(routes: [String: Any]) throws -> ReleaseNotesService {
         NotesURLProtocol.state.install(try routes.mapValues { try JSONSerialization.data(withJSONObject: $0) })
         let configuration = URLSessionConfiguration.ephemeral
