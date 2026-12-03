@@ -21,7 +21,7 @@
 <figure class="guide-screenshot">
   <img class="theme-shot theme-shot-light" src="../assets/screenshots/task-settings-light.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="完整日常方案选中了基建。中列列出五项任务及状态，右栏显示换班设施和 90% 的换班心情。" />
   <img class="theme-shot theme-shot-dark" src="../assets/screenshots/task-settings-dark.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="完整日常方案选中了基建。中列列出五项任务及状态，右栏显示换班设施和 90% 的换班心情。" />
-  <figcaption>v0.17.8 方案页。选中“基建”后，在右栏选择换班设施并调整心情阈值。</figcaption>
+  <figcaption>v0.17.8 的基建设置。v0.17.9 中，这项比例显示为“基建工作心情阈值”。</figcaption>
 </figure>
 
 ::: tip 轻量日常的基建安排

@@ -35,8 +35,7 @@ description: macOS 上的 MAA 工作流编排器。配置客户端、账号与�
     <article>
       <h2>方案配一次，日常重复用</h2>
       <p>客户端与账号只配置一次。轻量日常、完整日常和每周剿灭可以各用一套任务与参数。</p>
-      <a href="./tasks/">配置任务与参数（含未发布的名称调整）<span aria-hidden="true"> →</span></a>
-      <a href="https://github.com/Rememorio/AutoMAA/blob/v0.17.8/docs/tasks/index.md">v0.17.8 任务指南</a>
+      <a href="./tasks/">配置任务与参数<span aria-hidden="true"> →</span></a>
     </article>
     <article>
       <h2>按顺序运行，按时间开始</h2>
@@ -51,6 +50,7 @@ description: macOS 上的 MAA 工作流编排器。配置客户端、账号与�
   </section>
 
   <nav class="home-resources" aria-label="帮助与项目">
+    <a href="https://github.com/Rememorio/AutoMAA/tree/v0.17.9/docs">v0.17.9 使用指南</a>
     <a href="./troubleshooting/common">常见问题</a>
     <a href="./development/">参与开发</a>
     <a href="./about/credits">项目关系与致谢</a>
