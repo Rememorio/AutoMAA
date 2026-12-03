@@ -1818,6 +1818,13 @@ final class AppModel: ObservableObject {
     }
 
     private func openActivitySession(_ session: ActivitySession, entryID: UUID? = nil, sourceTask: PlanTaskRecordTarget? = nil) {
+        if let entryID, sourceTask == nil, selection == .activity, activitySelection == .session(session.id) {
+            // Opening a row within this result only changes the detail column.
+            activityLogFocus = .init(sessionID: session.id, entryID: entryID)
+            activityNavigationRequest = nil
+            activityFollowsLatest = false
+            return
+        }
         activitySearch = ""
         activityFilter = .all
         let request = ActivityNavigationRequest(sessionID: session.id, entryID: entryID, sourceTask: sourceTask)

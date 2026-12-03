@@ -131,6 +131,15 @@ extension LogEntry {
     }
 }
 
+extension WorkflowRunSummary {
+    var taskProgressDescription: String? {
+        guard totalSteps > 0 else { return nil }
+        let handled = completedSteps + unnecessarySteps + manuallyHandledSteps
+        let verb = unnecessarySteps > 0 || manuallyHandledSteps > 0 ? "已处理" : ""
+        return "\(handled)/\(totalSteps) 项\(verb)"
+    }
+}
+
 enum ActivityFilter: String, CaseIterable, Identifiable {
     case all, attention, failed
 
@@ -159,11 +168,13 @@ enum ActivityFilter: String, CaseIterable, Identifiable {
 }
 
 enum ActivityOutcome {
-    case completed, handled, partial, partiallyHandled, incomplete, awaitingReview, weeklyPending
+    case running, stopping, completed, handled, partial, partiallyHandled, incomplete, awaitingReview, weeklyPending
     case failed, blocked, cancelled, unfinished, recorded
 
     var title: String {
         switch self {
+        case .running: "进行中"
+        case .stopping: "正在停止"
         case .completed: "已完成"
         case .handled: "已处理"
         case .partial: "部分完成"
@@ -179,19 +190,13 @@ enum ActivityOutcome {
         }
     }
 
-    var symbol: String {
+    var symbol: String? {
         switch self {
         case .completed: "checkmark.circle"
-        case .handled: "person.crop.circle"
-        case .partial, .partiallyHandled: "circle.lefthalf.filled"
-        case .incomplete: "circle.dashed"
-        case .awaitingReview: "exclamationmark.circle"
-        case .weeklyPending: "calendar.badge.clock"
-        case .blocked: "pause.circle"
         case .failed: "xmark.circle"
-        case .cancelled: "stop.circle"
-        case .unfinished: "questionmark.circle"
-        case .recorded: "clock"
+        case .cancelled: "slash.circle"
+        case .awaitingReview: "exclamationmark.circle"
+        case .running, .stopping, .handled, .partial, .partiallyHandled, .incomplete, .weeklyPending, .blocked, .unfinished, .recorded: nil
         }
     }
 }
@@ -320,15 +325,6 @@ struct ActivityAccountSummary: Identifiable {
         return outcomes.filter { !$0.isHandledTaskOutcome }
     }
 
-    var handledLabel: String {
-        let tasks = handledTasks
-        let includesSkipped = tasks.contains { entry in
-            entry.fightResult?.status == .unnecessary || entry.fightResult?.status == .manuallyHandled
-                || entry.executedFightPhases?.isEmpty == true
-        }
-        return "\(tasks.count) 项" + (includesSkipped ? "已处理" : "已完成")
-    }
-
     static func groups(in session: ActivitySession) -> [Self] {
         var order: [ID] = []
         var entries: [ID: [LogEntry]] = [:]
@@ -387,7 +383,9 @@ struct ActivityResultLine: Equatable {
         }
         if !result.isResolved {
             var facts: [String] = []
-            if let stage = result.stage, !stage.isEmpty {
+            let interruptedAtStage = result.reason == .interruptedBattle && result.kind == .regular
+                && result.failurePhase == .battleOrSettlement && result.stage?.isEmpty == false
+            if !interruptedAtStage, let stage = result.stage, !stage.isEmpty {
                 let name = FightStagePolicy.isAnnihilation(stage) ? "剿灭" : stage
                 facts.append(result.times > 0 ? name : "目标 " + name)
             } else if result.kind == .annihilation, result.times == 0 {
@@ -398,14 +396,15 @@ struct ActivityResultLine: Equatable {
                 facts.append("\(label) \(result.times) 次")
             }
             if (result.interruptedBatchSize ?? 0) > 0 { facts.append("最后一次结算未确认") }
-            if let phase = result.failurePhase { facts.append(phase.title) }
+            if !interruptedAtStage, let phase = result.failurePhase { facts.append(phase.title) }
             if let reason = result.reason, reason != .interruptedBattle && reason != .navigationUnavailable {
                 facts.append(reason.recordedTitle)
             }
             if let missing = result.missingDropRuns { facts.append("\(missing) 次掉落未识别") }
             if let target = result.fallbackFrom { facts.append("临时换关，原目标为" + (target.isEmpty ? "游戏当前/上次" : target)) }
             let drops = result.totalDrops.flatMap { $0.isEmpty ? nil : "已识别掉落：" + $0 }
-            self.init(title: Self.recordedFailureTitle(result), drops: drops, note: facts.isEmpty ? nil : facts.joined(separator: " · "))
+            let title = if interruptedAtStage, let stage = result.stage { stage + " · 作战或结算时中断" } else { Self.recordedFailureTitle(result) }
+            self.init(title: title, drops: drops, note: facts.isEmpty ? nil : facts.joined(separator: " · "))
             return
         }
         guard result.status == .completed, result.times > 0 else {
@@ -424,7 +423,9 @@ struct ActivityResultLine: Equatable {
         let count = (result.unrecognizedSettlements ?? 0) > 0 ? "至少 \(result.times) 次" : "\(result.times) 次"
         var notes: [String] = []
         if let missing = result.missingDropRuns { notes.append("\(missing) 次掉落未识别") }
-        if let reason = result.reason { notes.append(reason.recordedTitle) }
+        if let reason = result.reason, reason != .timesLimit || (result.unrecognizedSettlements ?? 0) > 0 {
+            notes.append(reason.recordedTitle)
+        }
         if let original = result.fallbackFrom { notes.append("临时换关，原目标为" + (original.isEmpty ? "游戏当前/上次" : original)) }
         self.init(title: "\(target) × \(count)", drops: result.dropsSummary,
                   note: notes.isEmpty ? nil : notes.joined(separator: " · "))
@@ -558,6 +559,84 @@ struct ActivityResultSummary {
         }
         generalEvents = other
         eventsByAccount = accountEvents
+    }
+}
+
+/// One striped row in an account's result sheet. The original event remains the navigation target.
+enum ActivityAccountResultRow: Identifiable {
+    case notice(LogEntry, phases: [ActivityResultLine])
+    case outcome(LogEntry, phases: [ActivityResultLine], notices: [LogEntry], earlierAttempts: [LogEntry])
+    case supplemental(ActivityAccountSummary.SupplementalTask, phases: [ActivityResultLine])
+    case phases([ActivityResultLine])
+    case completed([TaskKind])
+
+    enum ID: Hashable { case event(UUID), phases, completed }
+
+    var tasks: [TaskKind] {
+        switch self {
+        case .notice(let entry, _), .outcome(let entry, _, _, _): entry.task.map { [$0] } ?? []
+        case .supplemental(let task, _): task.entry.task.map { [$0] } ?? []
+        case .phases: [.fight]
+        case .completed(let tasks): tasks
+        }
+    }
+
+    var id: ID {
+        switch self {
+        case .notice(let entry, _), .outcome(let entry, _, _, _): .event(entry.id)
+        case .supplemental(let task, _): .event(task.id)
+        case .phases: .phases
+        case .completed: .completed
+        }
+    }
+}
+
+extension ActivityResultSummary {
+    func rows(for account: ActivityAccountSummary) -> [ActivityAccountResultRow] {
+        let handled = account.handledTasks
+        let handledKinds = Set(handled.compactMap(\.task))
+        let events = eventsByAccount[account.id] ?? []
+        let fightLines = account.fightLines
+        let fightRowID = account.fight?.id ?? account.supplementalTasks.first {
+            $0.entry.task == .fight && $0.kind == .unfinished
+        }?.id
+        func phases(for entry: LogEntry) -> [ActivityResultLine] {
+            entry.id == fightRowID ? fightLines : []
+        }
+
+        var attention: [ActivityAccountResultRow] = []
+        var noticesByTask: [TaskKind: [LogEntry]] = [:]
+        for entry in events {
+            if let task = entry.task, handledKinds.contains(task) {
+                noticesByTask[task, default: []].append(entry)
+            } else {
+                attention.append(.notice(entry, phases: phases(for: entry)))
+            }
+        }
+
+        var details: [ActivityAccountResultRow] = []
+        if fightRowID == nil, !fightLines.isEmpty { details.append(.phases(fightLines)) }
+        var completed: [TaskKind] = []
+        for entry in handled {
+            guard let task = entry.task else { continue }
+            let earlier = earlierFailuresByOutcome[entry.id] ?? []
+            let notices = noticesByTask[task] ?? []
+            // An older or more specific success message may contain the only evidence of its result.
+            if task != .fight, entry.accountResultMessage == task.title + "已完成",
+               entry.details?.isEmpty != false, earlier.isEmpty, notices.isEmpty {
+                completed.append(task)
+            } else {
+                let row = ActivityAccountResultRow.outcome(entry, phases: phases(for: entry), notices: notices, earlierAttempts: earlier)
+                if notices.isEmpty { details.append(row) } else { attention.append(row) }
+            }
+        }
+
+        for task in account.supplementalTasks {
+            let row = ActivityAccountResultRow.supplemental(task, phases: phases(for: task.entry))
+            if task.kind == .unfinished { attention.append(row) } else { details.append(row) }
+        }
+        if !completed.isEmpty { details.append(.completed(completed)) }
+        return attention + details
     }
 }
 

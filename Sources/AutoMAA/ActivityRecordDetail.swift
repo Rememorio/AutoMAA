@@ -37,35 +37,10 @@ enum ActivityRecordPresentation {
         return entry.clientID != previous.clientID || entry.accountID != previous.accountID
     }
 
-    static func listSummary(_ session: ActivitySession, attempts: Int = 1) -> String {
-        if let blocker = session.startBlocker {
-            return attempts > 1 ? "\(blocker.title) · \(attempts) 次尝试" : blocker.title
-        }
-        var parts: [String] = []
-        if let summary = session.runSummary {
-            let resolved = summary.completedSteps + summary.unnecessarySteps + summary.manuallyHandledSteps
-            parts.append("\(resolved)/\(summary.totalSteps) 项")
-            if summary.failedSteps > 0 { parts.append("\(summary.failedSteps) 项失败") }
-            else if summary.unconfirmedSteps > 0 { parts.append("\(summary.unconfirmedSteps) 项结果未确认") }
-            else if summary.pendingWeeklyAnnihilation > 0 { parts.append("本周剿灭未完成") }
-        } else {
-            parts.append("\(session.entries.count) 条记录")
-        }
-        if parts.count == 1 {
-            let notices = session.warningCount + session.errorCount
-            if notices > 0, session.outcome == .completed { parts.append("\(notices) 条提醒") }
-            else if session.endedAt > session.startedAt {
-                parts.append(duration(from: session.startedAt, to: session.endedAt))
-            }
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    static func summary(_ session: ActivitySession) -> String {
-        guard let result = session.runSummary else { return session.outcome.title }
-        let handled = result.completedSteps + result.unnecessarySteps + result.manuallyHandledSteps
+    static func taskCounts(_ session: ActivitySession) -> String? {
+        guard let result = session.runSummary, let progress = result.taskProgressDescription else { return nil }
         let outcomes = ActivityAccountSummary.groups(in: session).flatMap(\.outcomes)
-        var parts = [session.outcome.title, "\(handled)/\(result.totalSteps) 项已处理"]
+        var parts = [progress]
         if result.failedSteps > outcomes.count(where: { $0.level == .error || $0.fightResult?.status == .failed }) {
             parts.append("\(result.failedSteps) 项失败")
         }
@@ -137,6 +112,7 @@ struct ActivityRecordHeader: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(title).font(.title3.weight(.semibold)).textSelection(.enabled)
+                ActivityOutcomeLabel(outcome: session.outcome).font(.callout).fixedSize()
                 if let information = session.updateInformation {
                     ActionTextButton(title: "更新内容", symbol: "doc.text", help: "查看本次运行的 MAA 更新内容") {
                         model.updateDetailsRequest = .maa(information)
@@ -155,8 +131,7 @@ struct ActivityRecordHeader: View {
         if session.endedAt.timeIntervalSince(session.startedAt) >= 1 {
             parts.append(ActivityRecordPresentation.duration(from: session.startedAt, to: session.endedAt))
         }
-        let summary = ActivityRecordPresentation.summary(session)
-        parts.append(summary)
+        if let counts = ActivityRecordPresentation.taskCounts(session) { parts.append(counts) }
         return parts.joined(separator: " · ")
     }
 }
@@ -202,7 +177,7 @@ struct ActivitySessionContents: View {
     private var results: some View {
         let summary = ActivityResultSummary(session: session)
         let accounts = summary.accountsInDisplayOrder
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 18) {
             if !summary.generalEvents.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     if session.startBlocker != nil {
@@ -215,9 +190,11 @@ struct ActivitySessionContents: View {
             }
             if accounts.isEmpty && summary.generalEvents.isEmpty {
                 Text("这次运行没有逐项任务记录").font(.callout).foregroundStyle(.secondary)
+                if let last = session.entries.last {
+                    resultRow(last, showsContext: true).activityTableRow(0)
+                }
             }
             ForEach(accounts) { account in
-                if account.id != accounts.first?.id { Divider() }
                 accountResults(account, summary: summary)
             }
         }
@@ -225,60 +202,77 @@ struct ActivitySessionContents: View {
 
     private func accountResults(_ account: ActivityAccountSummary, summary: ActivityResultSummary) -> some View {
         let name = accountName(account.lastEvent) ?? "历史账号"
-        let events = summary.eventsByAccount[account.id] ?? []
-        let handled = account.handledTasks
-        let unfinished = account.supplementalTasks.filter { $0.kind == .unfinished }
-        let skipped = account.supplementalTasks.filter { $0.kind == .skipped }
-        let fightLines = account.fightLines
-        // Settled phases can survive even when the final fight report is missing.
-        let fightRowID = account.fight?.id ?? unfinished.first { $0.entry.task == .fight }?.id
-        let hasStandalonePhases = fightRowID == nil && !fightLines.isEmpty
-        let phaseIndex = events.count + unfinished.count
-        let handledStart = phaseIndex + (hasStandalonePhases ? 1 : 0)
+        let rows = summary.rows(for: account)
         return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(name).font(.headline).accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                if !handled.isEmpty {
-                    Text(account.handledLabel).font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            VStack(alignment: .leading, spacing: 0) {
-                stripedRows(events) { entry in
-                    resultRow(entry, showsContext: false)
-                    if entry.id == fightRowID && !fightLines.isEmpty { phaseLines(fightLines) }
-                }
-                stripedRows(unfinished, startingAt: events.count) { task in
-                    Text(task.title).font(.callout)
-                    if task.id == fightRowID && !fightLines.isEmpty { phaseLines(fightLines) }
-                }
-                if hasStandalonePhases {
-                    phaseLines(fightLines).activityTableRow(phaseIndex)
-                }
-                stripedRows(handled, startingAt: handledStart) { entry in
-                    if entry.task == .fight { phaseLines(fightLines) }
-                    else { Text(entry.accountResultMessage).font(.callout) }
-                    ActivityEntryDetails(entry: entry, showsRecordedDrops: entry.task != .fight)
-                    earlierAttempts(summary.earlierFailuresByOutcome[entry.id])
-                }
-                stripedRows(skipped, startingAt: handledStart + handled.count) { task in
-                    Text(task.title).font(.callout).foregroundStyle(.secondary)
-                }
-                if events.isEmpty && fightLines.isEmpty && handled.isEmpty && account.supplementalTasks.isEmpty {
-                    Text("这个账号没有逐项任务记录").font(.callout).foregroundStyle(.secondary)
-                }
+            Text(name).font(.headline).accessibilityAddTraits(.isHeader)
+            if rows.isEmpty {
+                Text("这个账号没有逐项任务记录").font(.callout).foregroundStyle(.secondary)
+                Text(account.lastEvent.accountResultMessage).font(.caption).foregroundStyle(.secondary)
+            } else {
+                stripedRows(rows) { accountRow($0) }
             }
         }
-        .textSelection(.enabled)
-        .padding(.vertical, 2)
     }
 
-    private func stripedRows<Item: Identifiable>(_ items: [Item], startingAt offset: Int = 0,
+    private func accountRow(_ row: ActivityAccountResultRow) -> some View {
+        let tasks = row.tasks
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            if !tasks.isEmpty {
+                Text(tasks.map(\.title).joined(separator: "、")).font(.body)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minWidth: taskLabelWidth, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            if case .completed = row {
+                Spacer(minLength: 0)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                accountResult(row)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ScaledMetric(relativeTo: .body) private var taskLabelWidth: CGFloat = 68
+
+    @ViewBuilder
+    private func accountResult(_ row: ActivityAccountResultRow) -> some View {
+        switch row {
+        case .notice(let entry, let phases):
+            resultRow(entry, showsContext: false, isException: true)
+            phaseLines(phases)
+        case let .outcome(entry, phases, notices, attempts):
+            ForEach(notices) { resultRow($0, showsContext: false) }
+            if phases.isEmpty {
+                let message = entry.accountResultMessage
+                Text(message == (entry.task?.title ?? "") + "已完成" ? "已完成" : message)
+                    .font(.body).textSelection(.enabled)
+            } else {
+                phaseLines(phases)
+            }
+            ActivityEntryDetails(entry: entry, showsRecordedDrops: entry.task != .fight)
+            earlierAttempts(attempts)
+        case .supplemental(let task, let phases):
+            if task.kind == .unfinished {
+                logLink(for: task.entry) { Text("未记录结果").font(.body) }
+            } else {
+                Text("本次已跳过").font(.body).foregroundStyle(.secondary)
+            }
+            phaseLines(phases)
+        case .phases(let phases):
+            phaseLines(phases)
+        case .completed:
+            Text("已完成").font(.body).foregroundStyle(.secondary).fixedSize()
+        }
+    }
+
+    private func stripedRows<Item: Identifiable>(_ items: [Item],
                                                 @ViewBuilder content: @escaping (Item) -> some View) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 VStack(alignment: .leading, spacing: 3) { content(item) }
-                    .activityTableRow(offset + index)
+                    .activityTableRow(index, verticalPadding: 8)
             }
         }
     }
@@ -287,25 +281,26 @@ struct ActivitySessionContents: View {
         VStack(alignment: .leading, spacing: 3) {
             ForEach(lines.indices, id: \.self) { index in resultLine(lines[index]) }
         }
+        .textSelection(.enabled)
     }
 
-    private func resultLine(_ line: ActivityResultLine, titleColor: Color = .primary) -> some View {
+    private func resultLine(_ line: ActivityResultLine) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(line.title).font(.callout).foregroundStyle(titleColor)
+            Text(line.title).font(.body).foregroundStyle(.primary)
             if let note = line.note { Text(note).font(.caption).foregroundStyle(.secondary) }
             if let drops = line.drops { Text(drops).font(.callout).foregroundStyle(.secondary) }
         }
-        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder
-    private func earlierAttempts(_ entries: [LogEntry]?) -> some View {
-        if let entries {
+    private func earlierAttempts(_ entries: [LogEntry]) -> some View {
+        if !entries.isEmpty {
             DisclosureGroup("较早的尝试 · \(entries.count) 条") {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(entries) { entry in
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(entry.accountResultMessage).textSelection(.enabled)
+                            logLink(for: entry) { Text(entry.accountResultMessage) }
                             ActivityEntryDetails(entry: entry)
                         }
                         .padding(.leading, 10)
@@ -321,28 +316,49 @@ struct ActivitySessionContents: View {
         ActivityRecordPresentation.accountName(entry, clients: model.configuration.clients)
     }
 
-    private func resultRow(_ entry: LogEntry, showsContext: Bool) -> some View {
+    private func resultRow(_ entry: LogEntry, showsContext: Bool, isException: Bool = false) -> some View {
         let line = entry.exceptionLine
         let context = showsContext ? accountName(entry) : nil
         return VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 3) {
-                if let context {
-                    Text(context).font(.caption).foregroundStyle(.secondary)
+            logLink(for: entry, enabled: isException || entry.level == .warning || entry.level == .error || session.startBlocker != nil) {
+                VStack(alignment: .leading, spacing: 3) {
+                    if let context { Text(context).font(.caption).foregroundStyle(.secondary) }
+                    resultLine(line)
                 }
-                resultLine(line, titleColor: entry.messageColor)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel([context, line.title, line.note, line.drops].compactMap { $0 }.joined(separator: "，"))
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel([context, line.title, line.note, line.drops].compactMap { $0 }.joined(separator: "，"))
-            .accessibilityHint(entry.level.displayName)
             ActivityEntryDetails(entry: entry, showsRecordedDrops: false)
+        }
+    }
+
+    @ViewBuilder
+    private func logLink(for entry: LogEntry, enabled: Bool = true, @ViewBuilder label: () -> some View) -> some View {
+        if enabled && !session.isStandaloneMaintenance {
+            Button {
+                model.showActivityLog(sessionID: session.id, entryID: entry.id)
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    label()
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("在完整日志中查看此条记录")
+            .accessibilityHint("在完整日志中查看此条记录")
+        } else {
+            label()
         }
     }
 }
 
 private extension View {
-    func activityTableRow(_ index: Int) -> some View {
+    func activityTableRow(_ index: Int, verticalPadding: CGFloat = 5) -> some View {
         padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .padding(.vertical, verticalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(nsColor: NSColor.alternatingContentBackgroundColors[index % 2]))
     }
@@ -539,9 +555,7 @@ struct ActivityEventRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     if let outcome = entry.terminalOutcome {
-                        Image(systemName: outcome.symbol)
-                            .foregroundStyle(outcome.color)
-                            .accessibilityHidden(true)
+                        ActivityOutcomeIcon(outcome: outcome)
                     }
                     Text(entry.message).font(.callout).textSelection(.enabled)
                         .foregroundStyle(entry.messageColor)

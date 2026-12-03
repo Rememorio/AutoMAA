@@ -47,11 +47,8 @@ struct MaintenanceHistoryView: View {
                                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            if isActive(session) {
-                                Text("进行中").font(.caption).foregroundStyle(.secondary)
-                            } else {
-                                ActivityOutcomeLabel(outcome: session.outcome).font(.caption)
-                            }
+                            ActivityOutcomeLabel(outcome: isActive(session) ? model.liveActivityOutcome : session.outcome)
+                                .font(.caption)
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                         }
                         .padding(.vertical, 3)
@@ -92,11 +89,9 @@ struct MaintenanceHistoryView: View {
                 HStack {
                     Text(session.startedAt, format: .dateTime.year().month().day().hour().minute().second())
                         .foregroundStyle(.secondary)
+                    ActivityOutcomeLabel(outcome: isActive(session) ? model.liveActivityOutcome : session.outcome)
                     if isActive(session) {
-                        Text("进行中")
                         Button("取消更新") { model.cancelRun() }.disabled(!model.canCancelRun)
-                    } else {
-                        ActivityOutcomeLabel(outcome: session.outcome)
                     }
                 }
                 .font(.caption)

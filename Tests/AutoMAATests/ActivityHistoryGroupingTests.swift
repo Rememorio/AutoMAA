@@ -33,7 +33,7 @@ struct ActivityHistoryGroupingTests {
         #expect(ActivityFilter.failed.includes(older))
         #expect(groups.map { $0.sessions.map(\.id) } == [[latest.id, older.id]])
         #expect(groups.first?.matching { $0.runID == older.runID }?.latest.id == older.id)
-        #expect(ActivityRecordPresentation.listSummary(latest, attempts: 2) == "客户端占用端口 · 2 次尝试")
+        #expect(ActivityRunCaption(latest, attempts: 2).text == "未启动 · 客户端占用端口 · 2 次尝试")
     }
 
     @Test("distinct blockers, rounds, plans, days, and intervening game attempts remain separate")

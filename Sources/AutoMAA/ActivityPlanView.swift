@@ -232,7 +232,10 @@ struct ActivityCurrentRunView: View {
         let session = self.session
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(title).font(.headline)
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(title).font(.headline)
+                    ActivityOutcomeLabel(outcome: model.liveActivityOutcome).font(.callout)
+                }
                 if session?.entries.last?.message != model.activeStatusMessage {
                     Text(model.activeStatusMessage)
                         .font(.callout).foregroundStyle(.secondary)

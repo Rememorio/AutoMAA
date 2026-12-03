@@ -12,13 +12,24 @@ struct ActivityPresentationTests {
         #expect(result.description.contains("作战中断，未能确认最终结果"))
     }
 
+    @Test("a settled fight keeps exceptional stop reasons and omits the routine count limit")
+    func settledFightNotes() {
+        var result = FightResult(status: .completed, stage: "1-7", times: 6, reason: .timesLimit)
+        #expect(ActivityResultLine(result) == .init(title: "1-7 × 6 次"))
+        result.unrecognizedSettlements = 1
+        #expect(ActivityResultLine(result).note == FightStopReason.timesLimit.recordedTitle)
+        result.reason = .insufficientSanity
+        result.missingDropRuns = 1
+        #expect(ActivityResultLine(result).note == "1 次掉落未识别 · 理智不足")
+    }
+
     @Test("interruption wording follows observed play and only attributes a missing last settlement to an outstanding batch")
     func recordedInterruptionScope() {
         var result = FightResult(status: .unconfirmed, stage: "1-7", times: 6, reason: .interruptedBattle,
                                  kind: .regular, failurePhase: .battleOrSettlement)
         result.interruptedBatchSize = 1
         var line = ActivityResultLine(result)
-        #expect(line.title == "常规作战中断")
+        #expect(line.title == "1-7 · 作战或结算时中断")
         #expect(line.note?.contains("已确认 6 次 · 最后一次结算未确认") == true)
         result = .init(status: .unconfirmed, stage: "Annihilation", reason: .interruptedBattle,
                        kind: .annihilation, failurePhase: .navigation)
@@ -144,11 +155,13 @@ struct ActivityPresentationTests {
         let complete = LogEntry(level: .success, message: "完成", phase: .completed,
             runSummary: .init(completedSteps: 1, failedSteps: 0, unexecutedSteps: 0, totalSteps: 1))
         #expect(session([complete]).outcome == .completed)
+        #expect(ActivityRunCaption(session([complete])).text == "已完成 · 1 项")
         #expect(session([.init(level: .success, message: "较早的完成记录")]).outcome == .completed)
 
         let notices = session([.init(level: .warning, message: "重试提醒"), complete])
         #expect(notices.outcome == .completed)
-        #expect(ActivityRecordPresentation.summary(notices) == "已完成 · 1/1 项已处理")
+        #expect(ActivityRunCaption(notices).text == "已完成 · 1 条提醒")
+        #expect(ActivityRecordPresentation.taskCounts(notices) == "1/1 项")
         #expect(ActivityResultSummary(session: notices).notices.count == 1)
 
         let cases: [(LogEntry, ActivityOutcome)] = [
@@ -170,9 +183,35 @@ struct ActivityPresentationTests {
         let weekly = session([.init(level: .success, message: "本周剿灭待补打", phase: .completed,
             runSummary: .init(completedSteps: 1, failedSteps: 0, unexecutedSteps: 0, totalSteps: 1,
                               pendingWeeklyAnnihilation: 1))])
-        #expect(ActivityRecordPresentation.listSummary(weekly) == "1/1 项 · 本周剿灭未完成")
-        #expect(ActivityRecordPresentation.summary(weekly).contains("1 个账号本周剿灭未完成"))
+        #expect(ActivityRunCaption(weekly).text == "本轮结束 · 本周剿灭未完成")
+        #expect(ActivityRecordPresentation.taskCounts(weekly)?.contains("1 个账号本周剿灭未完成") == true)
         for (entry, outcome) in cases { #expect(session([entry]).outcome == outcome) }
+    }
+
+    @Test("mixed run captions show recorded progress while details keep each outstanding count")
+    func mixedRunCaption() {
+        let report = WorkflowRunSummary(completedSteps: 2, failedSteps: 1, unexecutedSteps: 1, totalSteps: 7,
+                                        unconfirmedSteps: 1, unnecessarySteps: 1, manuallyHandledSteps: 1)
+        let run = session([.init(level: .warning, message: "本轮结束", phase: .completed, runSummary: report)])
+        let caption = ActivityRunCaption(run)
+        #expect(caption.outcome.symbol == nil)
+        #expect(caption.text == "部分处理 · 4/7 项")
+        #expect(ActivityRecordPresentation.taskCounts(run) == "4/7 项已处理 · 1 项失败 · 1 项结果未确认 · 1 项未执行")
+        #expect(ActivityOutcome.blocked.symbol == nil)
+        #expect(ActivityOutcome.cancelled.symbol == "slash.circle")
+    }
+
+    @Test("a past session without an ending retains its status while individual progress events have no terminal icon")
+    func missingEndingCaption() {
+        let waiting = LogEntry(level: .info, message: "等待游戏客户端", phase: .launching)
+        #expect(ActivityRunCaption(session([waiting])).text == "未记录结束 · 1 条记录")
+        #expect(waiting.terminalOutcome == nil)
+        #expect(LogEntry(level: .info, message: "正在下载", phase: .updating).terminalOutcome == nil)
+        let notice = LogEntry(level: .warning, message: "本轮有提醒", phase: .completed)
+        #expect(notice.terminalOutcome?.symbol == ActivityOutcome.awaitingReview.symbol)
+        #expect(ActivityRunCaption(session([notice])).outcome == .awaitingReview)
+        let old = LogEntry(level: .info, message: "较早的记录")
+        #expect(ActivityRunCaption(session([old])).text == "运行记录 · 1 条记录")
     }
 
     @Test("manually handled work is described as handled rather than automatically completed")
@@ -181,11 +220,13 @@ struct ActivityPresentationTests {
             runSummary: .init(completedSteps: 0, failedSteps: 0, unexecutedSteps: 0, totalSteps: 1,
                               manuallyHandledSteps: 1))])
         #expect(handled.outcome == .handled)
+        #expect(ActivityRunCaption(handled).text == "已处理 · 1 项手动跳过")
         #expect(!ActivityFilter.failed.includes(handled))
         let partial = session([.init(level: .warning, message: "仍有任务未执行", phase: .completed,
             runSummary: .init(completedSteps: 0, failedSteps: 0, unexecutedSteps: 1, totalSteps: 2,
                               manuallyHandledSteps: 1))])
         #expect(partial.outcome == .partiallyHandled)
+        #expect(ActivityRunCaption(partial).text == "部分处理 · 1 项未执行")
         #expect(ActivityFilter.attention.includes(partial))
     }
 
@@ -350,9 +391,9 @@ struct ActivityPresentationTests {
         let rendered = ActivityResultSummary(session: run)
         #expect(rendered.exceptions.map(\.id) == [fight.id])
         #expect(rendered.accounts.flatMap(\.handledTasks).map(\.id) == [success.id])
-        #expect(ActivityRecordPresentation.summary(run) == "部分完成 · 1/2 项已处理")
-        #expect(ActivityRecordPresentation.summary(session([result])).contains("1 项结果未确认"))
-        #expect(ActivityRecordPresentation.listSummary(run) == "1/2 项 · 1 项结果未确认")
+        #expect(ActivityRecordPresentation.taskCounts(run) == "1/2 项")
+        #expect(ActivityRecordPresentation.taskCounts(session([result]))?.contains("1 项结果未确认") == true)
+        #expect(ActivityRunCaption(run).text == "部分完成 · 1 项结果未确认")
     }
 
     @Test("account results show each executed stage and its drops exactly once, including mixed outcomes")
@@ -423,7 +464,8 @@ struct ActivityPresentationTests {
         let warning = LogEntry(level: .warning, message: "客户端提醒", clientID: UUID())
         let summary = ActivityResultSummary(session: session([done, skipped, notice, warning]))
         #expect(summary.accountsInDisplayOrder.map(\.id.account) == [affected, healthy])
-        #expect(summary.accountsInDisplayOrder.map(\.handledLabel) == ["1 项已处理", "1 项已完成"])
+        #expect(summary.rows(for: summary.accountsInDisplayOrder[0]).map(\.id).contains(.event(skipped.id)))
+        #expect(summary.rows(for: summary.accountsInDisplayOrder[1]).map(\.id) == [.completed])
         #expect(summary.eventsByAccount[.init(client: nil, account: affected)]?.map(\.id) == [notice.id])
         #expect(summary.generalEvents.map(\.id) == [warning.id])
     }
@@ -524,6 +566,39 @@ struct ActivityPresentationTests {
         #expect(progress.accounts.first?.outcomes.isEmpty == true)
         #expect(progress.accounts.first?.supplementalTasks.isEmpty == true)
         #expect(progress.exceptions.isEmpty)
+    }
+
+    @Test("account rows group only plain completions and keep notices, earlier attempts and detailed results attached")
+    func compactAccountResults() throws {
+        let client = UUID(), account = UUID(), run = UUID()
+        func event(_ task: TaskKind, _ level: LogLevel, _ message: String, details: String? = nil) -> LogEntry {
+            .init(level: level, message: message, details: details, runID: run, phase: .runningTask,
+                  clientID: client, accountID: account, task: task)
+        }
+        let notice = event(.recruit, .warning, "发现高星组合")
+        let recruit = event(.recruit, .success, "公开招募已完成")
+        let issue = event(.mall, .error, "商店尚未加载")
+        let mall = event(.mall, .success, "信用与购物已完成")
+        let base = event(.infrast, .success, "基建已完成")
+        let award = event(.award, .success, "领取奖励已完成")
+        let entries = [notice, recruit, issue, mall, base, award]
+        let summary = ActivityResultSummary(session: .init(id: "example", runID: run, entries: entries))
+        let rows = summary.rows(for: try #require(summary.accounts.first))
+        #expect(rows.map(\.id) == [.event(recruit.id), .event(mall.id), .completed])
+        guard case let .outcome(_, _, notices, _) = rows[0],
+              case let .outcome(_, _, _, earlier) = rows[1],
+              case let .completed(tasks) = rows[2] else {
+            Issue.record("Missing task facts in the account overview")
+            return
+        }
+        #expect(notices.map(\.id) == [notice.id])
+        #expect(earlier.map(\.id) == [issue.id])
+        #expect(tasks == [.infrast, .award])
+
+        let detailed = event(.infrast, .success, "基建已完成", details: "制造站已补货")
+        let legacy = event(.award, .success, "领取了三份奖励")
+        let older = ActivityResultSummary(session: session([detailed, legacy]))
+        #expect(older.rows(for: try #require(older.accounts.first)).map(\.id) == [.event(detailed.id), .event(legacy.id)])
     }
 
     private func session(_ entries: [LogEntry]) -> ActivitySession {

@@ -247,21 +247,18 @@ private struct PlanTaskFeedback: View {
             switch status {
             case .none: Color.clear
             case .running: ProgressView().controlSize(.small)
-            case .success: symbol(.completed)
+            case .success: ActivityOutcomeIcon(outcome: .completed)
             case .partial: Text("\(completed)/\(total)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             case .skipped: Image(systemName: "minus.circle").foregroundStyle(.secondary)
-            case .failure: symbol(.failed)
-            case .cancelled: Image(systemName: "slash.circle").foregroundStyle(.secondary)
-            case .attention: symbol(.awaitingReview)
+            case .failure: ActivityOutcomeIcon(outcome: .failed)
+            case .cancelled: ActivityOutcomeIcon(outcome: .cancelled)
+            case .attention: ActivityOutcomeIcon(outcome: .awaitingReview)
             }
         }
         .font(.system(size: 14))
         .accessibilityHidden(true)
     }
 
-    private func symbol(_ outcome: ActivityOutcome) -> some View {
-        Image(systemName: outcome.symbol).foregroundStyle(outcome.color)
-    }
 }
 
 private extension PlanTaskStatus {

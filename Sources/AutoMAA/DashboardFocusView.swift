@@ -33,7 +33,7 @@ struct DashboardFocusView: View {
                          : "\(summary.scope) · 还剩 \(summary.progress.remainingCount) 项任务")
                         .font(.callout).foregroundStyle(.secondary)
                     if let blocker {
-                        Text(blocker).font(.callout).foregroundStyle(ActivityOutcome.blocked.color)
+                        Text(blocker).font(.callout).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if case let .warnings(count) = summary.readiness.state {
@@ -122,8 +122,11 @@ struct DashboardOperationView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             DashboardHeading {
-                Text(title).font(.title3.weight(.semibold)).lineLimit(2)
-                    .help(title).accessibilityAddTraits(.isHeader)
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(title).font(.title3.weight(.semibold)).lineLimit(2)
+                        .help(title).accessibilityAddTraits(.isHeader)
+                    ActivityOutcomeLabel(outcome: model.liveActivityOutcome).font(.callout)
+                }
             } actions: {
                 HStack(spacing: 14) {
                     ActionTextButton(title: maintenance ? "查看维护" : "查看运行", symbol: "arrow.right",

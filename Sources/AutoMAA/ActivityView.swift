@@ -144,13 +144,13 @@ struct ActivityView: View {
                     }
                     if let currentPlan {
                         Section("当前") {
-                            planRow(currentPlan)
+                            activeRow(currentPlan.displayName, selection: .plan(currentPlan.id))
                                 .tag(ActivityWorkspaceSelection.plan(currentPlan.id))
                                 .id(ActivityWorkspaceSelection.plan(currentPlan.id))
                         }
                     } else if showsBackgroundRun {
                         Section("当前") {
-                            backgroundRow.tag(ActivityWorkspaceSelection.backgroundRun)
+                            activeRow("后台运行", selection: .backgroundRun).tag(ActivityWorkspaceSelection.backgroundRun)
                                 .id(ActivityWorkspaceSelection.backgroundRun)
                         }
                     }
@@ -213,26 +213,14 @@ struct ActivityView: View {
         }
     }
 
-    private func planRow(_ plan: AutomationPlan) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "play.circle")
-                .foregroundStyle(.secondary)
-                .frame(width: 18).padding(.top, 2).accessibilityHidden(true)
-            Text(plan.displayName).font(.callout.weight(.medium)).lineLimit(2)
-            Spacer(minLength: 0)
+    private func activeRow(_ title: String, selection: ActivityWorkspaceSelection) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.callout.weight(.medium)).lineLimit(2)
+            ActivityOutcomeLabel(outcome: model.liveActivityOutcome, isSelected: model.activitySelection == selection)
+                .font(.caption)
         }
-        .padding(.vertical, 5)
-        .help(plan.displayName)
-    }
-
-    private var backgroundRow: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "clock")
-                .foregroundStyle(.secondary).frame(width: 18).padding(.top, 2)
-            Text("后台运行").font(.callout.weight(.medium))
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 3)
     }
 
     @ViewBuilder
@@ -280,14 +268,11 @@ struct ActivityView: View {
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     .fixedSize(horizontal: true, vertical: false)
             }
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                ActivityOutcomeLabel(outcome: session.outcome, isSelected: model.activitySelection == .session(session.id))
-                Text("·").accessibilityHidden(true)
-                Text(ActivityRecordPresentation.listSummary(session, attempts: attempts))
-                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.caption).foregroundStyle(.secondary)
-            .accessibilityElement(children: .combine)
+            ActivityRunCaptionLabel(caption: .init(session, attempts: attempts),
+                                    isSelected: model.activitySelection == .session(session.id))
+                .font(.caption)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.vertical, 3)
         .help(title(for: session))

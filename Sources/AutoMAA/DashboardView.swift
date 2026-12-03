@@ -60,10 +60,11 @@ struct DashboardView: View {
                 } else if case .planActivity = item.destination {
                     let account = item.recovery.map { model.pendingWorkContext($0.step) }
                     let detail = [account, item.title].compactMap { $0 }.joined(separator: " · ")
-                    DashboardSummaryRow(title: item.detail, detail: Text(detail), outcome: nil,
+                    DashboardSummaryRow(title: item.detail, detail: Text(detail), symbol: "checklist",
                                         help: "查看「\(item.detail)」的运行记录") { open(item) }
                 } else {
-                    DashboardSummaryRow(title: item.title, detail: Text(item.detail), outcome: .awaitingReview,
+                    DashboardSummaryRow(title: item.title, detail: Text(item.detail), symbol: ActivityOutcome.awaitingReview.symbol,
+                                        tint: ActivityOutcome.awaitingReview.color,
                                         help: item.title) { open(item) }
                 }
             }
@@ -72,7 +73,7 @@ struct DashboardView: View {
 
     private func nextSchedule(_ plan: DashboardPlanSummary, at date: Date) -> some View {
         DashboardSummaryRow(title: "下次定时 · \(plan.schedule.title(relativeTo: date))",
-                            detail: Text(plan.plan.displayName), outcome: nil, symbol: "calendar",
+                            detail: Text(plan.plan.displayName), symbol: "calendar",
                             help: "查看「\(plan.plan.displayName)」的定时设置") {
             model.showArrangement(for: plan.id, opensAtSchedule: true)
         }
@@ -90,11 +91,9 @@ struct DashboardView: View {
             summaryRows(sessions) { group in
                 let session = group.latest
                 let title = ActivityRecordPresentation.title(session, plans: model.configuration.plans)
-                let outcome = session.outcome
-                let status = Text(outcome.title).foregroundStyle(outcome == .completed ? Color.secondary : outcome.color)
-                let time = Text(session.startedAt, format: .dateTime.month().day().hour().minute())
-                let detail = Text("\(status) · \(ActivityRecordPresentation.listSummary(session, attempts: group.earlier.count + 1)) · \(time)")
-                DashboardSummaryRow(title: title, detail: detail, outcome: outcome, help: "查看「\(title)」的完整运行结果") {
+                let detail = ActivityRunCaptionLabel(caption: .init(session, attempts: group.earlier.count + 1),
+                                                   date: session.startedAt)
+                DashboardSummaryRow(title: title, detail: detail, help: "查看「\(title)」的完整运行结果") {
                     if let runID = session.runID { model.showActivity(runID: runID) }
                     else {
                         model.showAllActivity()
@@ -126,11 +125,11 @@ struct DashboardView: View {
     }
 }
 
-private struct DashboardSummaryRow: View {
+private struct DashboardSummaryRow<Detail: View>: View {
     let title: String
-    let detail: Text
-    let outcome: ActivityOutcome?
-    var symbol: String = "checklist"
+    let detail: Detail
+    var symbol: String?
+    var tint: Color = .secondary
     let help: String
     let open: () -> Void
     @State private var isHovered = false
@@ -138,11 +137,13 @@ private struct DashboardSummaryRow: View {
     var body: some View {
         Button(action: open) {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: outcome?.symbol ?? symbol)
-                    .font(.system(size: 13))
-                    .foregroundStyle(outcome?.color ?? .secondary)
-                    .frame(width: 18, height: 16)
-                    .accessibilityHidden(true)
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 13))
+                        .foregroundStyle(tint)
+                        .frame(width: 18, height: 16)
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.callout.weight(.medium)).foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)

@@ -149,11 +149,11 @@ extension LogEntry {
 extension ActivityOutcome {
     var color: Color {
         switch self {
-        case .completed: .green
-        case .partial, .partiallyHandled, .incomplete, .awaitingReview, .weeklyPending, .unfinished, .blocked:
-            LogMessagePalette.warning
+        case .running: .maaAccent
+        case .completed: LogMessagePalette.success
+        case .partial, .partiallyHandled, .incomplete, .weeklyPending, .unfinished, .awaitingReview, .blocked: LogMessagePalette.warning
         case .failed: LogMessagePalette.error
-        case .handled, .cancelled, .recorded: .secondary
+        case .stopping, .handled, .cancelled, .recorded: .secondary
         }
     }
 }
@@ -196,6 +196,7 @@ extension LogLevel {
 }
 
 private enum LogMessagePalette {
+    static let success = color(light: NSColor(srgbRed: 0.12, green: 0.43, blue: 0.21, alpha: 1), dark: .systemGreen)
     static let information = color(light: .systemIndigo, dark: .systemMint)
     static let warning = color(light: NSColor(srgbRed: 0.60, green: 0.33, blue: 0, alpha: 1), dark: .systemOrange)
     static let error = color(light: NSColor(srgbRed: 0.76, green: 0.12, blue: 0.12, alpha: 1),

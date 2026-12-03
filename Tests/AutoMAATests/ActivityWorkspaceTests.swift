@@ -215,29 +215,83 @@ struct ActivityWorkspaceTests {
         let model = makeModel(root: root)
         let plan = model.configuration.plans[0], client = model.configuration.clients[0]
         let account = client.accounts[0].id, run = UUID()
-        let fight = FightResult(status: .completed, stage: "1-7", times: 2, totalDrops: "源岩 × 3", kind: .regular)
+        let fight = FightResult(status: .completed, stage: "1-7", times: 2, reason: .timesLimit,
+                                totalDrops: "固源岩 × 6、龙门币 × 432", kind: .regular)
         let diagnostic = "diagnostic-output-line"
         let history = HistoryStore(directories: model.directories)
         history.append(.init(level: .success, message: "理智作战已完成",
             details: Array(repeating: diagnostic, count: 4).joined(separator: "\n"),
             runID: run, phase: .runningTask, planID: plan.id, clientID: client.id,
             accountID: account, task: .fight, fightResult: fight))
-        history.append(.init(level: .success, message: "领取奖励已完成", runID: run, phase: .runningTask,
-            planID: plan.id, clientID: client.id, accountID: account, task: .award))
+        for task in [TaskKind.recruit, .infrast, .mall, .award] {
+            history.append(.init(level: .success, message: task.title + "已完成", runID: run, phase: .runningTask,
+                planID: plan.id, clientID: client.id, accountID: account, task: task))
+        }
         model.reloadActivityHistory()
         model.selection = .activity
         let session = try #require(ActivityHistory.sessions(from: model.activityEntries).first)
         let content = ActivitySessionContents(session: session, section: model.activityRecordSection)
             .environmentObject(model)
             .disclosureGroupStyle(FullWidthDisclosureStyle())
-            .frame(width: 440)
-        let rendered = try renderedText(of: content).filter { !$0.isWhitespace }
-        #expect(rendered.contains(client.accounts[0].displayName))
-        #expect(rendered.contains("1-7×2次"))
-        #expect(rendered.contains("源岩×3"))
-        #expect(rendered.contains("领取奖励"))
-        #expect(rendered.contains("诊断详情"))
-        #expect(!rendered.contains(diagnostic))
+        for width: CGFloat in [388, 700] {
+            let pdf = try renderedPDF(of: content.frame(width: width))
+            let rendered = try #require(pdf.string).filter { !$0.isWhitespace }
+            #expect(rendered.contains(client.accounts[0].displayName))
+            #expect(rendered.contains("1-7×2次"))
+            #expect(rendered.contains("固源岩×6") && rendered.contains("×432"))
+            #expect(rendered.contains("领取奖励"))
+            #expect(rendered.contains("诊断详情"))
+            #expect(!rendered.contains(diagnostic))
+
+            let page = try #require(pdf.page(at: 0))
+            func bounds(of text: String) throws -> CGRect {
+                let match = try #require(pdf.findString(text, withOptions: []).first)
+                return match.bounds(for: page)
+            }
+            let fightTitle = try bounds(of: "理智作战"), stage = try bounds(of: "1-7")
+            let firstTask = try bounds(of: "公开招募"), lastTask = try bounds(of: "领取奖励")
+            let completed = try bounds(of: "已完成")
+            #expect(abs(fightTitle.minX - firstTask.minX) < 2)
+            #expect(stage.minX > fightTitle.maxX)
+            #expect(completed.minX > lastTask.maxX)
+            #expect(abs(firstTask.midY - lastTask.midY) < 2)
+            #expect(abs(lastTask.midY - completed.midY) < 2)
+            let drop = try bounds(of: "固源岩"), quantity = try bounds(of: "432")
+            #expect(abs(drop.midY - quantity.midY) < 2)
+        }
+    }
+
+    @Test("opening an exception from the selected result keeps history filters and focuses its exact log entry")
+    @MainActor
+    func inspectExceptionInSelectedHistory() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = makeModel(root: root)
+        let run = UUID(), plan = model.configuration.plans[0]
+        let history = HistoryStore(directories: model.directories)
+        let exception = LogEntry(level: .warning, message: "招募标签需要查看", runID: run,
+                                 phase: .runningTask, planID: plan.id, task: .recruit)
+        history.append(exception)
+        history.append(.init(level: .info, message: "结束", runID: run, phase: .completed, planID: plan.id))
+        model.reloadActivityHistory()
+        let session = try #require(ActivityHistory.sessions(from: model.activityEntries).first)
+        model.selection = .activity
+        model.activitySelection = .session(session.id)
+        model.activitySearch = "招募"
+        model.activityFilter = .attention
+        model.activityOnlyWarnings = true
+        model.activityFollowsLatest = true
+
+        model.showActivityLog(sessionID: session.id, entryID: exception.id)
+
+        #expect(model.activitySelection == .session(session.id))
+        #expect(model.activitySearch == "招募" && model.activityFilter == .attention)
+        #expect(model.activityRecordSection == .process && !model.activityOnlyWarnings && !model.activityFollowsLatest)
+        #expect(model.activityLogFocus?.entryID == exception.id && model.activityNavigationRequest == nil)
+        let firstFocus = try #require(model.activityLogFocus)
+        model.activityRecordSection = .results
+        model.showActivityLog(sessionID: session.id, entryID: exception.id)
+        #expect(model.activityLogFocus?.entryID == exception.id && model.activityLogFocus?.id != firstFocus.id)
     }
 
     @Test("a task record deep link clears incompatible history filters and preserves plan settings selection")
@@ -731,7 +785,7 @@ struct ActivityWorkspaceTests {
     }
 
     @MainActor
-    private func renderedText(of content: some View) throws -> String {
+    private func renderedPDF(of content: some View) throws -> PDFDocument {
         let pdf = NSMutableData()
         let consumer = try #require(CGDataConsumer(data: pdf))
         let renderer = ImageRenderer(content: content)
@@ -743,7 +797,7 @@ struct ActivityWorkspaceTests {
             context.endPDFPage()
             context.closePDF()
         }
-        return try #require(PDFDocument(data: pdf as Data)?.string)
+        return try #require(PDFDocument(data: pdf as Data))
     }
 
     @MainActor
