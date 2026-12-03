@@ -50,7 +50,7 @@ description: macOS 上的 MAA 工作流编排器。配置客户端、账号与�
   </section>
 
   <nav class="home-resources" aria-label="帮助与项目">
-    <a href="https://github.com/Rememorio/AutoMAA/tree/v0.17.9/docs">v0.17.9 使用指南</a>
+    <a href="https://github.com/Rememorio/AutoMAA/tree/v0.17.10/docs">v0.17.10 使用指南</a>
     <a href="./troubleshooting/common">常见问题</a>
     <a href="./development/">参与开发</a>
     <a href="./about/credits">项目关系与致谢</a>
