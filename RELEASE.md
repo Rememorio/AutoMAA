@@ -76,7 +76,7 @@ npm run docs:build
 ./scripts/verify-release.sh
 ```
 
-脚本会依次检查公开文案，验证 Swift 测试、Release App 构建、更新器替换、文档站、DMG、SHA-256、只读挂载结构、完整版本与数字核心、Bundle ID、arm64 架构、代码签名，并从 DMG 启动使用临时用户目录的 App。还需人工确认：
+脚本会检查公开文案并离线测试更新清单生成规则，验证 Swift 测试、Release App 构建、更新器替换、文档站、DMG、SHA-256、只读挂载结构、完整版本与数字核心、Bundle ID、arm64 架构、代码签名，并从 DMG 启动使用临时用户目录的 App。还需人工确认：
 
 - 测试使用临时目录、假 Bundle Identifier 和测试专用高位端口；
 - 不存在连接默认 MaaTools 地址、调用系统 LaunchAgent 或启动真实游戏的测试；
@@ -210,7 +210,36 @@ git ls-remote origin "refs/tags/vX.Y.Z"
 
 重新下载两个附件，在独立临时目录中执行 `.sha256` 校验，并与本地已验证的 DMG 做字节比较。挂载下载的 DMG，把 App 复制到临时 `Applications` 目录，再用 `smoke-test-app.sh` 完成隔离启动；不要覆盖维护者正在使用的 `/Applications/AutoMAA.app`。最后从未登录状态打开 Release 页面，确认 README 徽章、下载链接、说明和附件均可访问。
 
-应用内更新依赖 Release 附件的固定命名和公开元数据。正式版发布后确认 `releases/latest` 指向本次版本；预发布版确认 `prerelease` 为 `true`，`releases/latest` 仍指向原正式版，开启预发布通道时能够发现新版本。两个通道的 DMG 与 `.sha256` 名称、大小和下载地址都必须正确；不要静默替换已经公开的附件。
+正式版发布后确认 `releases/latest` 指向本次版本。预发布版确认 `prerelease` 为 `true`，Latest 仍指向原正式版。
+
+### 验证应用内更新清单
+
+公开发布、编辑或删除 GitHub Release 会触发默认分支上的 `Deploy documentation`。生产构建运行 `python3 scripts/generate-update-feed.py Owner/Repo <输出目录>`，从该仓库的已发布 Release 生成两份文件。两个通道共用 `updates/v1.json`，其中包含最新正式版和比它更新的最高预发布版。跨版本发布说明来自 `updates/notes-v1.json`。安装包仍由对应的 GitHub Release 分发。清单生成时核对附件名称、大小，以及 DMG 的 GitHub SHA-256 摘要与随包校验文件。
+
+等本次 Release 触发的 Pages 部署成功后，按实际 tag 运行以下检查。它们直接读取 App 使用的公开地址，核对最新候选的版本、下载地址、大小和 SHA-256，以及对应的发布说明。若此次仅编辑历史版本的说明，只需检查说明清单中的对应条目。
+
+```bash
+set -o pipefail
+release_tag=vX.Y.Z
+feed_root=https://rememorio.github.io/AutoMAA/updates
+repo=Rememorio/AutoMAA
+dmg="AutoMAA-${release_tag#v}-macOS-arm64.dmg"
+asset_size=$(stat -f '%z' "dist/$dmg")
+asset_digest="sha256:$(shasum -a 256 "dist/$dmg" | awk '{print $1}')"
+
+curl -fsSL "$feed_root/v1.json" | jq -e \
+  --arg repo "$repo" --arg tag "$release_tag" --arg name "$dmg" \
+  --argjson size "$asset_size" --arg digest "$asset_digest" '
+  .schemaVersion == 1 and .repository == $repo and
+  any(.releases[] | select(.tag_name == $tag) | .assets[];
+    .name == $name and .size == $size and .digest == $digest and
+    .browser_download_url == ("https://github.com/" + $repo + "/releases/download/" + $tag + "/" + $name))'
+
+curl -fsSL "$feed_root/notes-v1.json" | jq -e --arg tag "$release_tag" '
+  any(.releases[]; .tag_name == $tag and (.body | length) > 0)'
+```
+
+若清单仍是旧版，先查看默认分支上该次 Pages 工作流的生成和部署日志。生成失败时上次成功部署仍在线。检查 Release 是否公开、预发布标记与 tag 是否一致，以及两个附件是否上传完整。网络或部署故障恢复后，可用 `gh workflow run docs.yml --ref main` 从当前公开 Release 重新生成并部署，再重复线上检查。已公开附件有误时发布新补丁，不覆盖原附件。
 
 ## 8. 发布后处理
 
@@ -241,4 +270,4 @@ git ls-remote origin "refs/tags/vX.Y.Z"
 - [ ] Release 的预发布标记及 Latest 指向与通道一致
 - [ ] 从公开附件复制的 App 已在临时安装目录完成隔离启动
 - [ ] Release 页面、下载链接和安装说明可公开访问
-- [ ] GitHub Pages 部署成功且线上关键页面可访问
+- [ ] Release 触发的 GitHub Pages 部署成功，线上版本与说明清单已核对，关键页面可访问

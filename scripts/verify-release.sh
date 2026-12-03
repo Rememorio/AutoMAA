@@ -30,6 +30,7 @@ if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then
 fi
 
 ./scripts/check-public-content.sh
+python3 -B scripts/test-update-feed.py
 swift test --parallel
 ./scripts/build-app.sh >/dev/null
 ./scripts/test-updater.sh

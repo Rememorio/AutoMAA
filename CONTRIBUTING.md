@@ -51,6 +51,7 @@ git switch -c fix/short-description upstream/main
 | SwiftUI、应用入口或系统集成 | 另运行 `./scripts/build-app.sh` |
 | README 或文档 | `npm ci`、`npm run docs:build`、`./scripts/check-public-content.sh` |
 | 打包脚本或发行结构 | `./scripts/verify-release.sh` |
+| 应用更新清单的格式或生成规则 | `python3 -B scripts/test-update-feed.py`，并运行 `swift test --parallel` 检查客户端读取与通道选择 |
 
 测试必须保持隔离：
 

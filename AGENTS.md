@@ -59,7 +59,7 @@ npm run docs:build
 | `scripts/` | App、图标和 DMG 构建脚本 |
 | `docs/` | VitePress 用户与开发文档 |
 | `.github/workflows/ci.yml` | Swift 测试、App 构建、签名和更新器隔离验证 |
-| `.github/workflows/docs.yml` | GitHub Pages 构建与部署 |
+| `.github/workflows/docs.yml` | 构建文档与应用更新清单，一并部署到 GitHub Pages |
 
 界面层不应重新实现工作流或 MAA 参数语义。可测试的配置、生成和调度逻辑应放在 `AutoMAAKit`。
 
@@ -79,7 +79,7 @@ npm run docs:build
 10. 图形界面、定时 Runner 和直接调用 `WorkflowRunner` 必须使用同一套运行前校验；不能只在按钮层阻止危险配置。
 11. MaaCore、基础资源和热更新资源必须先写入隔离候选目录，并由候选 Core 在独立进程中按实际顺序加载；只有验证通过后才能启用，失败时不得破坏当前安装或启动游戏。
 
-官方构建的更新仓库由 `scripts/Info.plist` 中的 `AutoMAAUpdateRepository` 指定。下游发行版可以在构建时改为自己的仓库，不要在界面或业务代码中另行写死维护者信息。
+官方构建的更新仓库由 `scripts/Info.plist` 中的 `AutoMAAUpdateRepository` 指定。下游发行版应配置自己的仓库，并在对应的 GitHub Pages 项目路径部署从该仓库 Release 生成的更新清单。版本检查、发布说明和安装包来源都由这项配置确定。
 
 任何削弱这些约束的改动都需要明确设计说明、相应测试和维护者审查。
 

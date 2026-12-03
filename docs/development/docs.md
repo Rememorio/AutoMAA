@@ -76,6 +76,6 @@ README、文档站、应用侧栏与关于页统一使用 `Assets/AutoMAA-logo.p
 
 ## 发布
 
-对 `main` 的文档相关推送会触发 `Deploy documentation` 工作流。Pull Request 只执行构建，不部署线上站点。文档部署与 App 发版独立，部署文档不会创建版本 tag、GitHub Release 或替换 App 下载包。
+对 `main` 的文档相关推送会触发 `Deploy documentation` 工作流，Pull Request 只执行构建。公开发布、编辑或删除 GitHub Release 后，工作流从默认分支重新部署。每次生产构建都从已发布的 Release 生成 `updates/v1.json` 和 `updates/notes-v1.json`，与文档站一起部署。下载包保存在 GitHub Releases。
 
-不要提交 `node_modules/`、`.vitepress/cache/` 或 `.vitepress/dist/`。部署失败时先查看 GitHub Actions 日志，确认依赖锁文件、站内链接、Pages 权限和 `/AutoMAA/` 基础路径。
+不要提交 `node_modules/`、`.vitepress/cache/` 或 `.vitepress/dist/`。文档构建失败时检查依赖锁文件和站内链接。更新清单生成失败会保留整个站点的上次部署，线上检查与恢复步骤见[发版指南](https://github.com/Rememorio/AutoMAA/blob/main/RELEASE.md#验证应用内更新清单)。

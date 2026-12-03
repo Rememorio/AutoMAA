@@ -19,7 +19,8 @@ AutoMAA 会启动和关闭游戏客户端，并调用 MAA 执行游戏内操作�
 
 | 网络访问 | 用途 |
 | --- | --- |
-| GitHub Release API 与附件 | 检查、下载 AutoMAA，以及读取发布说明 |
+| 项目 GitHub Pages | 查询正式版与预发布版、读取 AutoMAA 发布说明 |
+| 项目 GitHub Releases | 下载 AutoMAA 安装包及其 SHA-256 校验文件 |
 | maa-cli 配置的 MAA 更新来源与相关上游页面 | 更新引擎、识别数据，读取对应版本与修订变化 |
 | 游戏、maa-cli 与 MaaCore 的网络连接 | 执行任务所需的第三方行为，遵循各自协议与设置 |
 
