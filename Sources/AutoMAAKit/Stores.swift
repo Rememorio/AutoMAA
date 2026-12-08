@@ -177,15 +177,22 @@ public struct HistoryStore: Sendable {
     }
 
     public func load() -> [LogEntry] {
-        guard let data = try? Data(contentsOf: directories.history),
-              let logs = try? Self.decoder.decode([LogEntry].self, from: data)
-        else { return [] }
-        return logs
+        (try? readEntries()) ?? []
     }
 
-    public func append(_ entry: LogEntry) {
-        try? withHistoryLock {
-            var logs = load()
+    public func readEntries() throws -> [LogEntry] {
+        let data: Data
+        do {
+            data = try Data(contentsOf: directories.history)
+        } catch CocoaError.fileReadNoSuchFile {
+            return []
+        }
+        return try Self.decoder.decode([LogEntry].self, from: data)
+    }
+
+    public func append(_ entry: LogEntry) throws {
+        try withHistoryLock {
+            var logs = try readEntries()
             logs.append(entry)
             try write(logs)
         }
@@ -214,10 +221,7 @@ public struct HistoryStore: Sendable {
         }
         guard !missing.isEmpty else { return }
         try withHistoryLock {
-            var logs: [LogEntry] = []
-            if FileManager.default.fileExists(atPath: directories.history.path) {
-                logs = try Self.decoder.decode([LogEntry].self, from: Data(contentsOf: directories.history))
-            }
+            var logs = try readEntries()
             var changed = false
             for (step, original) in missing {
                 let result = SensitiveDataRedactor.redact(original, sensitiveValues: sensitiveValues)
@@ -265,9 +269,7 @@ public struct HistoryStore: Sendable {
     public func clear(_ scope: Scope) throws -> [LogEntry] {
         try withHistoryLock {
             guard !ProcessLock.isHeld(at: directories.lock) else { throw RuntimeError.alreadyRunning }
-            guard FileManager.default.fileExists(atPath: directories.history.path) else { return [] }
-            let data = try Data(contentsOf: directories.history)
-            let logs = try Self.decoder.decode([LogEntry].self, from: data)
+            let logs = try readEntries()
             let removed = ActivityHistory.sessions(from: logs).filter {
                 $0.isStandaloneMaintenance == (scope == .maintenance)
             }

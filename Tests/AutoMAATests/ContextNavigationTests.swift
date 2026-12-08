@@ -61,9 +61,9 @@ struct ContextNavigationTests {
         let maintenanceID = UUID(), planRunID = UUID()
         let plan = try #require(model.configuration.plans.first)
         let history = HistoryStore(directories: model.directories)
-        history.append(.init(level: .info, message: "维护", runID: maintenanceID, phase: .updating))
-        history.append(.init(level: .success, message: "已完成", runID: maintenanceID, phase: .completed))
-        history.append(.init(level: .info, message: "运行前更新", runID: planRunID, phase: .updating, planID: plan.id))
+        try history.append(.init(level: .info, message: "维护", runID: maintenanceID, phase: .updating))
+        try history.append(.init(level: .success, message: "已完成", runID: maintenanceID, phase: .completed))
+        try history.append(.init(level: .info, message: "运行前更新", runID: planRunID, phase: .updating, planID: plan.id))
         model.activitySearch = "账号搜索"
         model.activityFilter = .failed
         model.selection = .clients
@@ -94,9 +94,9 @@ struct ContextNavigationTests {
         let model = makeModel(root: root)
         let store = HistoryStore(directories: model.directories)
         let maintenanceID = UUID(), runID = UUID(), planID = UUID()
-        store.append(.init(level: .info, message: "更新", runID: maintenanceID, phase: .updating))
-        store.append(.init(level: .error, message: "失败", runID: maintenanceID, phase: .failed))
-        store.append(.init(level: .success, message: "方案内更新", runID: runID, phase: .updating, planID: planID))
+        try store.append(.init(level: .info, message: "更新", runID: maintenanceID, phase: .updating))
+        try store.append(.init(level: .error, message: "失败", runID: maintenanceID, phase: .failed))
+        try store.append(.init(level: .success, message: "方案内更新", runID: runID, phase: .updating, planID: planID))
         let logStore = DiagnosticLogStore(directories: model.directories)
         logStore.begin(runID: maintenanceID)
         model.reloadActivityHistory()
@@ -138,13 +138,13 @@ struct ContextNavigationTests {
         let plan = try #require(model.configuration.plans.first)
         let history = HistoryStore(directories: model.directories)
         let now = Date()
-        history.append(.init(timestamp: now.addingTimeInterval(-60), level: .success, message: "上一次",
+        try history.append(.init(timestamp: now.addingTimeInterval(-60), level: .success, message: "上一次",
                              runID: UUID(), phase: .completed, planID: plan.id))
-        history.append(.init(timestamp: now, level: .success, message: "本次", runID: legacy ? nil : UUID(),
+        try history.append(.init(timestamp: now, level: .success, message: "本次", runID: legacy ? nil : UUID(),
                              phase: .completed, planID: plan.id))
-        history.append(.init(timestamp: now.addingTimeInterval(30), level: .success, message: "其他方案",
+        try history.append(.init(timestamp: now.addingTimeInterval(30), level: .success, message: "其他方案",
                              runID: UUID(), phase: .completed, planID: UUID()))
-        history.append(.init(timestamp: now.addingTimeInterval(40), level: .info, message: "人工登记",
+        try history.append(.init(timestamp: now.addingTimeInterval(40), level: .info, message: "人工登记",
                              manualFightDecision: true, planID: plan.id))
         let expected = try #require(ActivityHistory.sessions(from: history.load()).first { $0.entries.last?.message == "本次" })
         model.activitySearch = "旧关键词"
@@ -170,8 +170,8 @@ struct ContextNavigationTests {
                                task: .fight, roundID: roundID)
         let later = LogEntry(level: .success, message: "完成", runID: UUID(), phase: .runningTask, planID: planID,
                              task: .fight, roundID: roundID)
-        store.append(earlier)
-        store.append(later)
+        try store.append(earlier)
+        try store.append(later)
         let sessions = ActivityHistory.sessions(from: store.load())
         let session = try #require(sessions.first { $0.runID == earlier.runID })
         model.activitySearch = "旧过滤条件"

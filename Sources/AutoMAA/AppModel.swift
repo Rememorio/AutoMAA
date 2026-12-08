@@ -139,7 +139,7 @@ final class AppModel: ObservableObject {
     @Published var showsMaintenanceHistory = false
     @Published var maintenanceHistorySelection: String?
     @Published var entityEditor: EntityEditorRequest?
-    @Published var activityEntries: [LogEntry]
+    @Published var activityEntries: [LogEntry] = []
     @Published var activitySearch = ""
     @Published var activityFilter: ActivityFilter = .all
     @Published var activityRecordSection = ActivityRecordSection.results
@@ -212,6 +212,8 @@ final class AppModel: ObservableObject {
     private let releaseNotesCache: ReleaseNotesCache
     private let bundledReleaseNotes: [ReleaseNotes]
     private let historyStore: HistoryStore
+    private var historyReader = ActivityHistoryReader()
+    private var historyReadNoticeID: UUID?
     private let executionStateStore: ExecutionStateStore
     private let fightStageMemoryStore: FightStageMemoryStore
     private let weeklyAnnihilationStore: WeeklyAnnihilationStore
@@ -325,13 +327,13 @@ final class AppModel: ObservableObject {
             startupMessages.append("读取每周剿灭记录失败：\(error.localizedDescription)")
         }
         startupNotice = startupMessages.isEmpty ? nil : startupMessages.joined(separator: "；")
-        activityEntries = historyStore.load()
         installedPlanIDs = launchAgentManager.installedPlanIDs
         let savedPlan = try? String(contentsOf: directories.root.appending(path: "last-plan"), encoding: .utf8)
         let initial = SidebarSelection.initial(in: configuration, preferredPlanID: savedPlan.flatMap(UUID.init(uuidString:)))
         if case let .plan(id) = initial { currentPlanID = id } else { currentPlanID = configuration.plans.first?.id }
         selection = initial
         clientsSelection = ClientWorkspaceSelectionResolver.resolved(nil, clients: configuration.clients)
+        reloadHistoryEntries()
         if !ProcessLock.isHeld(at: directories.lock) {
             try? MAAConfigurationWriter(directories: directories).prepare(
                 configuration,
@@ -631,15 +633,20 @@ final class AppModel: ObservableObject {
         }
         do {
             executionState = try executionStateStore.handleRegularWithoutRetry(item, clients: configuration.clients)
-            historyStore.append(LogEntry(level: .info, message: "这次跳过该账号的常规作战",
+        } catch {
+            showFeedback("处理结果未保存：\(error.localizedDescription)", tone: .error)
+            return
+        }
+        do {
+            try historyStore.append(LogEntry(level: .info, message: "这次跳过该账号的常规作战",
                                          manualFightDecision: true, planID: item.step.planID,
                                          clientID: item.step.clientID, accountID: item.step.accountID, task: .fight,
                                          fightResult: executionState.fightResults?[item.step.key], roundID: item.roundID))
-            reloadActivityHistory()
             showFeedback("已跳过这次常规作战")
         } catch {
-            showFeedback("处理结果未保存：\(error.localizedDescription)", tone: .error)
+            showFeedback("已跳过这次常规作战，运行记录写入失败：\(error.localizedDescription)", tone: .error)
         }
+        reloadActivityHistory()
     }
 
     func omitFromRetryReview(_ item: FightRecoveryItem, review: FightRetryReview) {
@@ -920,7 +927,11 @@ final class AppModel: ObservableObject {
             progress: 1,
             planID: planID
         )
-        historyStore.append(entry)
+        do {
+            try historyStore.append(entry)
+        } catch {
+            showFeedback("\(entry.message)。运行记录写入失败：\(error.localizedDescription)", tone: .error)
+        }
         activityEntries.append(entry)
         if activityEntries.count > 1_000 { activityEntries.removeFirst(activityEntries.count - 1_000) }
     }
@@ -1864,12 +1875,26 @@ final class AppModel: ObservableObject {
     func reloadActivityHistory() {
         currentDate = Date()
         reloadExecutionState()
-        let entries = historyStore.load()
-        if entries != activityEntries {
-            activityEntries = entries
-        }
+        reloadHistoryEntries()
         reloadFightStageMemory()
         refreshExternalRunState()
+    }
+
+    private func reloadHistoryEntries() {
+        do {
+            guard let entries = try historyReader.readChanges(from: historyStore) else { return }
+            if entries != activityEntries { activityEntries = entries }
+            if let historyReadNoticeID {
+                feedback.dismiss(id: historyReadNoticeID)
+                self.historyReadNoticeID = nil
+            }
+        } catch {
+            guard historyReadNoticeID == nil else { return }
+            let message = error is DecodingError
+                ? "无法解析运行记录，请检查数据目录中的 history.json 或从备份恢复。"
+                : "无法读取运行记录，请检查数据目录和 history.json 的访问权限。"
+            historyReadNoticeID = feedback.post(message, tone: .error)
+        }
     }
 
     private func reloadExecutionState() {
@@ -2331,6 +2356,9 @@ final class AppModel: ObservableObject {
 
     func consume(_ event: RunnerEvent) {
         let log = event.log
+        if let error = event.historyWriteError {
+            showFeedback(error, tone: .error, destination: runningPlanID == nil ? .settings(.environment) : .workspace)
+        }
         if let task = log.task, log.level == .success || log.level == .error || log.fightResult != nil {
             // The runner persists task checkpoints before publishing their outcomes.
             currentDate = Date()

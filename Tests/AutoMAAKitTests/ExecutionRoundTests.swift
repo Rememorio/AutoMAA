@@ -97,7 +97,7 @@ struct ExecutionRoundTests {
         state.record(reserved, for: step.key, at: morning)
         let source = LogEntry(timestamp: morning, level: .info, message: "开始作战", runID: UUID(), phase: .runningTask,
                               planID: step.planID, clientID: step.clientID, accountID: step.accountID, task: .fight, roundID: first.id)
-        store.append(source)
+        try store.append(source)
         var next = state
         next.startRound(for: step.planID, at: evening)
         try store.preserveInterruptedFights(from: state, beforeReplacingWith: next, sensitiveValues: [selector])
@@ -132,7 +132,7 @@ struct ExecutionRoundTests {
         let entry = LogEntry(timestamp: morning, level: .warning, message: "作战中断", runID: UUID(), phase: .runningTask,
                              planID: step.planID, clientID: step.clientID, accountID: step.accountID, task: .fight,
                              fightResult: SensitiveDataRedactor.redact(report, sensitiveValues: [selector]), roundID: round.id)
-        store.append(entry)
+        try store.append(entry)
         var next = state
         next.startRound(for: step.planID, at: evening)
         try store.preserveInterruptedFights(from: state, beforeReplacingWith: next, sensitiveValues: [selector])

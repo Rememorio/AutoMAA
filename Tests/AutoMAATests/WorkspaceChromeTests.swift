@@ -638,7 +638,7 @@ struct WorkspaceChromeTests {
         let control = WorkflowRunControl(directories: fixture.model.directories)
         try control.activate(identity)
         defer { control.finish(identity); lock = nil }
-        HistoryStore(directories: fixture.model.directories).append(.init(level: .info, message: "正在处理任务",
+        try HistoryStore(directories: fixture.model.directories).append(.init(level: .info, message: "正在处理任务",
             runID: identity.runID, phase: .runningTask, planID: identity.planID))
         fixture.model.reloadActivityHistory()
         chrome.setRunControls(model: fixture.model)

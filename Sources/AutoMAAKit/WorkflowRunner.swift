@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 struct MonotonicProgress {
     private(set) var value = 0.0
@@ -179,6 +180,7 @@ public final class WorkflowRunner {
     private var currentRunID: UUID?
     private var currentRoundID: UUID?
     private var currentSensitiveValues: [String] = []
+    private var reportedHistoryWriteError = false
     private var runProgress = MonotonicProgress()
     private var restartedAccountsByClient: [UUID: Set<UUID>] = [:]
     private var maaDownloadRecoveryMessage: String?
@@ -2952,6 +2954,7 @@ public final class WorkflowRunner {
 
     private func beginActivity(runID: UUID = UUID(), sensitiveValues: [String] = []) {
         maaDownloadRecoveryMessage = nil
+        reportedHistoryWriteError = false
         currentRunID = runID
         currentSensitiveValues = sensitiveValues
         runProgress.reset()
@@ -3035,7 +3038,18 @@ public final class WorkflowRunner {
             executedFightPhases: executedFightPhases?.map { SensitiveDataRedactor.redact($0, sensitiveValues: currentSensitiveValues) },
             roundID: currentRoundID
         )
-        historyStore.append(log)
-        eventSink(RunnerEvent(phase: phase, message: message, progress: normalizedProgress, log: log))
+        var event = RunnerEvent(phase: phase, message: message, progress: normalizedProgress, log: log)
+        do {
+            try historyStore.append(log)
+            reportedHistoryWriteError = false
+        } catch {
+            if !reportedHistoryWriteError {
+                let details = SensitiveDataRedactor.redact(error.localizedDescription, sensitiveValues: currentSensitiveValues)
+                event.historyWriteError = "运行记录写入失败：\(details)"
+                Logger(subsystem: "AutoMAA", category: "History").error("运行记录写入失败：\(details, privacy: .private)")
+                reportedHistoryWriteError = true
+            }
+        }
+        eventSink(event)
     }
 }

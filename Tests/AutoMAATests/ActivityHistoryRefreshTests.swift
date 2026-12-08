@@ -5,6 +5,68 @@ import Testing
 
 @Suite("Activity history refresh")
 struct ActivityHistoryRefreshTests {
+    @Test("unchanged history is skipped and an atomic replacement with the same size and date is loaded")
+    func skipsUnchangedHistory() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "automaa-history-revisions-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directories = AppDirectories(root: root)
+        let store = HistoryStore(directories: directories)
+        var reader = ActivityHistoryReader()
+        #expect(try reader.readChanges(from: store) == [])
+        #expect(try reader.readChanges(from: store) == nil)
+
+        try store.append(LogEntry(level: .info, message: "first"))
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: directories.history.path)
+        #expect(try reader.readChanges(from: store)?.first?.message == "first")
+        #expect(try reader.readChanges(from: store) == nil)
+
+        let contents = try String(contentsOf: directories.history, encoding: .utf8)
+        let replacement = contents.replacingOccurrences(of: "first", with: "other")
+        try replacement.write(to: directories.history, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: directories.history.path)
+        #expect(try reader.readChanges(from: store)?.first?.message == "other")
+        #expect(try reader.readChanges(from: store) == nil)
+
+        try FileManager.default.removeItem(at: directories.history)
+        #expect(try reader.readChanges(from: store) == [])
+        #expect(try reader.readChanges(from: store) == nil)
+        try store.clear()
+        #expect(try reader.readChanges(from: store) == [])
+    }
+
+    @Test("unreadable history keeps visible entries and live events until the external file is repaired")
+    @MainActor
+    func keepsHistoryUntilRepair() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "automaa-history-repair-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directories = AppDirectories(root: root)
+        let store = HistoryStore(directories: directories)
+        let entry = LogEntry(level: .info, message: "已保存")
+        try store.append(entry)
+        let valid = try Data(contentsOf: directories.history)
+        let model = AppModel(directories: directories, launchAgentsDirectory: root.appending(path: "LaunchAgents"),
+                             managesSystemLaunchAgents: false, checksForUpdatesAutomatically: false,
+                             allowsAutomaticMAAMaintenance: false)
+        #expect(model.activityEntries.map(\.id) == [entry.id])
+
+        try Data("{".utf8).write(to: directories.history, options: .atomic)
+        model.reloadActivityHistory()
+        #expect(model.activityEntries.map(\.id) == [entry.id])
+        let notice = try #require(model.feedback.notice(for: .workspace, style: .banner))
+        #expect(notice.message.contains("history.json"))
+        let live = LogEntry(level: .info, message: "正在执行", runID: UUID(), phase: .runningTask)
+        model.consume(RunnerEvent(phase: .runningTask, message: live.message, progress: 0, log: live))
+        model.reloadActivityHistory()
+        #expect(model.activityEntries.map(\.id) == [entry.id, live.id])
+        #expect(model.feedback.notice(for: .workspace, style: .banner)?.id == notice.id)
+
+        try valid.write(to: directories.history, options: .atomic)
+        model.reloadActivityHistory()
+        #expect(model.activityEntries.map(\.id) == [entry.id])
+        #expect(model.feedback.notice(for: .workspace, style: .banner) == nil)
+    }
+
     @Test("the app requests a safe stop for the observed background run and stays busy until it exits")
     @MainActor
     func requestsBackgroundStop() throws {
@@ -119,7 +181,7 @@ struct ActivityHistoryRefreshTests {
             planID: model.configuration.plans[0].id
         )
 
-        HistoryStore(directories: directories).append(entry)
+        try HistoryStore(directories: directories).append(entry)
         #expect(model.activityEntries.isEmpty)
 
         model.reloadActivityHistory()
@@ -159,7 +221,7 @@ struct ActivityHistoryRefreshTests {
             progress: 0.5,
             planID: planID
         )
-        HistoryStore(directories: directories).append(entry)
+        try HistoryStore(directories: directories).append(entry)
 
         model.reloadActivityHistory()
 
@@ -192,7 +254,7 @@ struct ActivityHistoryRefreshTests {
             managesSystemLaunchAgents: false,
             checksForUpdatesAutomatically: false
         )
-        HistoryStore(directories: directories).append(LogEntry(
+        try HistoryStore(directories: directories).append(LogEntry(
             timestamp: Date.now.addingTimeInterval(-60),
             level: .success,
             message: "上一次定时方案已完成",
@@ -231,7 +293,7 @@ struct ActivityHistoryRefreshTests {
         let step = WorkflowStep(planID: plan.id, clientID: client.id, accountID: account.id, task: .fight)
         let first = LogEntry(level: .info, message: "正在执行理智作战", phase: .runningTask,
                              planID: plan.id, clientID: client.id, accountID: account.id, task: .fight)
-        HistoryStore(directories: directories).append(first)
+        try HistoryStore(directories: directories).append(first)
         var state = ExecutionState(dateKey: ExecutionStateStore.todayKey)
         let round = state.startRound(for: plan.id, at: Date())
         state.record(FightResult(status: .unconfirmed), for: step.key)
@@ -241,7 +303,7 @@ struct ActivityHistoryRefreshTests {
         #expect(model.continuation(for: plan.id).fightRecoveryItems.map(\.step) == [step])
         let last = LogEntry(level: .warning, message: "结果待确认", phase: .runningTask,
                             planID: plan.id, clientID: client.id, accountID: account.id, task: .fight)
-        HistoryStore(directories: directories).append(last)
+        try HistoryStore(directories: directories).append(last)
         model.reloadActivityHistory()
         try HistoryStore(directories: directories).clear()
         model.reloadActivityHistory()

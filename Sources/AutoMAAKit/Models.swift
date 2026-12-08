@@ -921,6 +921,7 @@ public struct RunnerEvent: Sendable {
     public var message: String
     public var progress: Double
     public var log: LogEntry
+    public var historyWriteError: String?
 
     public init(phase: RunnerPhase, message: String, progress: Double, log: LogEntry) {
         self.phase = phase

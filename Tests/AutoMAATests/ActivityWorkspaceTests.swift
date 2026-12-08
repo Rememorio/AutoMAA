@@ -18,12 +18,12 @@ struct ActivityWorkspaceTests {
         let model = makeModel(root: root)
         let plan = model.configuration.plans[0].id, run = UUID(), other = UUID()
         let history = HistoryStore(directories: model.directories)
-        history.append(.init(timestamp: .now.addingTimeInterval(-60), level: .success, message: "较早记录",
+        try history.append(.init(timestamp: .now.addingTimeInterval(-60), level: .success, message: "较早记录",
                              runID: other, phase: .completed, planID: plan))
         var lock: ProcessLock? = try ProcessLock(url: model.directories.lock)
         #expect(lock != nil)
         let maintenance = choice == .maintenance
-        history.append(.init(level: .info, message: "开始", runID: run,
+        try history.append(.init(level: .info, message: "开始", runID: run,
                              phase: maintenance ? .updating : .runningTask, planID: maintenance ? nil : plan))
         model.reloadActivityHistory()
         model.showCurrentActivity()
@@ -56,7 +56,7 @@ struct ActivityWorkspaceTests {
         var lock: ProcessLock? = try ProcessLock(url: model.directories.lock)
         let identity = WorkflowRunIdentity(runID: UUID(), planID: plan, lockID: try #require(lock).identity)
         try control.activate(identity)
-        history.append(.init(level: .info, message: "正在执行基建", runID: identity.runID, phase: .runningTask, planID: plan))
+        try history.append(.init(level: .info, message: "正在执行基建", runID: identity.runID, phase: .runningTask, planID: plan))
         model.reloadActivityHistory()
         model.showCurrentActivity()
 
@@ -71,8 +71,8 @@ struct ActivityWorkspaceTests {
         try await Task.sleep(for: .milliseconds(100))
         #expect(model.activitySelection == .plan(plan))
         #expect(model.activityFollowsLatest && model.activityRecordSection == .results)
-        history.append(.init(level: .success, message: "流程已结束", runID: identity.runID, phase: .completed, planID: plan))
-        history.append(.init(timestamp: .now.addingTimeInterval(5), level: .success, message: "另一轮的记录",
+        try history.append(.init(level: .success, message: "流程已结束", runID: identity.runID, phase: .completed, planID: plan))
+        try history.append(.init(timestamp: .now.addingTimeInterval(5), level: .success, message: "另一轮的记录",
                              runID: UUID(), phase: .completed, planID: plan))
         control.finish(identity)
         lock = nil
@@ -219,12 +219,12 @@ struct ActivityWorkspaceTests {
                                 totalDrops: "固源岩 × 6、龙门币 × 432", kind: .regular)
         let diagnostic = "diagnostic-output-line"
         let history = HistoryStore(directories: model.directories)
-        history.append(.init(level: .success, message: "理智作战已完成",
+        try history.append(.init(level: .success, message: "理智作战已完成",
             details: Array(repeating: diagnostic, count: 4).joined(separator: "\n"),
             runID: run, phase: .runningTask, planID: plan.id, clientID: client.id,
             accountID: account, task: .fight, fightResult: fight))
         for task in [TaskKind.recruit, .infrast, .mall, .award] {
-            history.append(.init(level: .success, message: task.title + "已完成", runID: run, phase: .runningTask,
+            try history.append(.init(level: .success, message: task.title + "已完成", runID: run, phase: .runningTask,
                 planID: plan.id, clientID: client.id, accountID: account, task: task))
         }
         model.reloadActivityHistory()
@@ -271,8 +271,8 @@ struct ActivityWorkspaceTests {
         let history = HistoryStore(directories: model.directories)
         let exception = LogEntry(level: .warning, message: "招募标签需要查看", runID: run,
                                  phase: .runningTask, planID: plan.id, task: .recruit)
-        history.append(exception)
-        history.append(.init(level: .info, message: "结束", runID: run, phase: .completed, planID: plan.id))
+        try history.append(exception)
+        try history.append(.init(level: .info, message: "结束", runID: run, phase: .completed, planID: plan.id))
         model.reloadActivityHistory()
         let session = try #require(ActivityHistory.sessions(from: model.activityEntries).first)
         model.selection = .activity
@@ -332,7 +332,7 @@ struct ActivityWorkspaceTests {
         let round = state.startRound(for: plan.id, at: Date())
         try ExecutionStateStore(directories: model.directories).save(state)
         try withExtendedLifetime(ProcessLock(url: model.directories.lock)) {
-            HistoryStore(directories: model.directories).append(.init(level: .info, message: "正在执行基建",
+            try HistoryStore(directories: model.directories).append(.init(level: .info, message: "正在执行基建",
                 runID: UUID(), phase: .runningTask, planID: plan.id, clientID: client.id, accountID: accountID,
                 task: .infrast, roundID: round.id))
             model.reloadActivityHistory()
@@ -376,8 +376,8 @@ struct ActivityWorkspaceTests {
         }
         let failed = log(first, run: original, level: .error, message: "招募失败", after: 0, roundID: round.id)
         let done = log(second, run: original, level: .success, message: "招募完成", after: 1, roundID: round.id)
-        history.append(failed)
-        history.append(done)
+        try history.append(failed)
+        try history.append(done)
         state.completedSteps.insert(second.key)
         try store.save(state)
         model.activityOnlyWarnings = true
@@ -393,8 +393,8 @@ struct ActivityWorkspaceTests {
         let retried = log(first, run: resume, level: .success, message: "重试成功", after: 2, roundID: round.id)
         let checkpoint = log(second, run: resume, level: .info, message: "公开招募本轮已处理，已跳过",
                              after: 3, roundID: round.id)
-        history.append(retried)
-        history.append(checkpoint)
+        try history.append(retried)
+        try history.append(checkpoint)
         state.completedSteps.insert(first.key)
         try store.save(state)
         model.showTaskLog(for: plan.id, task: .recruit)
@@ -402,8 +402,8 @@ struct ActivityWorkspaceTests {
         #expect(model.activityNavigationRequest?.sessionID == "run-" + resume.uuidString.lowercased())
 
         try history.clear()
-        history.append(checkpoint)
-        history.append(log(first, run: UUID(), level: .success, message: "其他轮次", after: 4, roundID: UUID()))
+        try history.append(checkpoint)
+        try history.append(log(first, run: UUID(), level: .success, message: "其他轮次", after: 4, roundID: UUID()))
         model.finishActivityNavigation(try #require(model.activityNavigationRequest))
         model.selection = .plan(plan.id)
         model.showTaskLog(for: plan.id, task: .recruit)
@@ -441,8 +441,8 @@ struct ActivityWorkspaceTests {
                   fightResult: result, roundID: round.id)
         }
         let attempt = entry(now, result: weekly)
-        history.append(attempt)
-        history.append(entry(now.addingTimeInterval(5), result: regular))
+        try history.append(attempt)
+        try history.append(entry(now.addingTimeInterval(5), result: regular))
         model.showTaskLog(for: plan.id, task: .fight)
         #expect(model.activityNavigationRequest?.entryID == attempt.id)
 
@@ -463,7 +463,7 @@ struct ActivityWorkspaceTests {
         let model = makeModel(root: root)
         let planID = try #require(model.configuration.plans.first?.id)
         let previousRunID = UUID()
-        HistoryStore(directories: model.directories).append(LogEntry(
+        try HistoryStore(directories: model.directories).append(LogEntry(
             timestamp: Date().addingTimeInterval(-60), level: .success, message: "上次运行完成",
             runID: previousRunID, phase: .completed, progress: 1, planID: planID
         ))

@@ -15,7 +15,7 @@ struct DashboardRunControlsTests {
         let control = WorkflowRunControl(directories: fixture.model.directories)
         try control.activate(identity)
         defer { control.finish(identity); withExtendedLifetime(lock) {} }
-        HistoryStore(directories: fixture.model.directories).append(.init(level: .info, message: "同步识别资源",
+        try HistoryStore(directories: fixture.model.directories).append(.init(level: .info, message: "同步识别资源",
             runID: identity.runID, phase: .updating, planID: identity.planID))
         fixture.model.reloadActivityHistory()
         let controls = WorkspaceRunControlState(model: fixture.model)

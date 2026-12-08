@@ -64,7 +64,7 @@ struct ContinuationPresentationTests {
         let run = LogEntry(level: .warning, message: "部分完成", runID: UUID(), phase: .completed, planID: plan.id,
                            runSummary: .init(completedSteps: 0, failedSteps: 0, unexecutedSteps: 0, totalSteps: 1,
                                              unconfirmedSteps: 1), roundID: round.id)
-        HistoryStore(directories: directories).append(run)
+        try HistoryStore(directories: directories).append(run)
         model.configuration = AppConfiguration(cliPath: "/usr/bin/true", clients: [client], plans: [plan])
         model.reloadActivityHistory()
         let item = try #require(model.continuation(for: plan.id).fightRecoveryItems.first)

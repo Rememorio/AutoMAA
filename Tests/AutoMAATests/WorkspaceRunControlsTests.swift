@@ -269,7 +269,7 @@ struct WorkspaceRunControlsTests {
         try control.activate(identity)
         defer { control.finish(identity); lock = nil }
         for progress in [0.0, 0.5, 1.0] {
-            HistoryStore(directories: model.directories).append(.init(level: .info, message: "正在处理任务",
+            try HistoryStore(directories: model.directories).append(.init(level: .info, message: "正在处理任务",
                 runID: identity.runID, phase: .runningTask, progress: progress, planID: fixture.plan.id))
             model.reloadActivityHistory()
             refresh(chrome, model: model, window: window)
@@ -378,7 +378,7 @@ struct WorkspaceRunControlsTests {
         let control = WorkflowRunControl(directories: model.directories)
         try control.activate(identity)
         defer { control.finish(identity); lock = nil }
-        HistoryStore(directories: model.directories).append(.init(level: .info, message: "正在处理任务",
+        try HistoryStore(directories: model.directories).append(.init(level: .info, message: "正在处理任务",
             runID: identity.runID, phase: .runningTask, planID: fixture.plan.id))
         model.reloadActivityHistory()
         refresh(chrome, model: model, window: window)

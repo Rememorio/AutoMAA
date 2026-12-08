@@ -1674,6 +1674,51 @@ final class AutoMAAKitTests: XCTestCase {
         XCTAssertNil(entry.details)
     }
 
+    func testAppendingToUndecodableHistoryPreservesTheOriginalFile() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directories = AppDirectories(root: root)
+        let store = HistoryStore(directories: directories)
+        XCTAssertTrue(try store.readEntries().isEmpty)
+        let first = LogEntry(level: .success, message: "已完成")
+        let second = LogEntry(level: .warning, message: "有提醒")
+        try store.append(first)
+        try store.append(second)
+        let valid = try Data(contentsOf: directories.history)
+        var records = try XCTUnwrap(JSONSerialization.jsonObject(with: valid) as? [[String: Any]])
+        records[1]["level"] = "unknown"
+        let damaged = try JSONSerialization.data(withJSONObject: records)
+        try damaged.write(to: directories.history, options: .atomic)
+
+        let next = LogEntry(level: .info, message: "下一次运行")
+        XCTAssertThrowsError(try store.readEntries())
+        XCTAssertThrowsError(try store.append(next))
+        XCTAssertEqual(try Data(contentsOf: directories.history), damaged)
+
+        try valid.write(to: directories.history, options: .atomic)
+        try store.append(next)
+        XCTAssertEqual(try store.readEntries().map(\.id), [first.id, second.id, next.id])
+    }
+
+    @MainActor
+    func testRunnerReportsHistoryWriteFailureOnceAndStillPublishesLiveEvents() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directories = AppDirectories(root: root)
+        try directories.prepare()
+        let damaged = Data("invalid".utf8)
+        try damaged.write(to: directories.history)
+        let runtime = StubClientRuntime(closesOnForce: true)
+        let runner = WorkflowRunner(directories: directories, portProbe: runtime, gameController: runtime,
+                                    shutdownPolicy: .immediate, commandRunner: StubCommandRunner(),
+                                    eventSink: runtime.record)
+        _ = await runner.hotUpdate(cliPath: "/usr/bin/true")
+        XCTAssertGreaterThan(runtime.events.count, 1)
+        XCTAssertEqual(runtime.events.compactMap(\.historyWriteError).count, 1)
+        XCTAssertEqual(runtime.events.last?.phase, .failed)
+        XCTAssertEqual(try Data(contentsOf: directories.history), damaged)
+    }
+
     func testDiagnosticLogStoreRedactsOutputAndKeepsItOutsideActivityHistory() throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }

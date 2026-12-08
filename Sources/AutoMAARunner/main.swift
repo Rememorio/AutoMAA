@@ -39,6 +39,9 @@ enum AutoMAARunnerMain {
             }
             let runner = WorkflowRunner(noticeSink: noticeSink) { event in
                 runID = event.log.runID
+                if let error = event.historyWriteError {
+                    fputs("AutoMAA Runner: \(error)\n", stderr)
+                }
                 print("[\(formatter.string(from: event.log.timestamp))] \(event.message)")
                 fflush(stdout)
             }
@@ -47,15 +50,22 @@ enum AutoMAARunnerMain {
                 let result = await notificationCenter.post(report: report, planID: planID)
                 if let failure = result.failureDescription {
                     let message = "重要通知未送达：\(failure)"
-                    HistoryStore().append(LogEntry(
+                    fputs("AutoMAA Runner: \(message)\n", stderr)
+                    let entry = LogEntry(
                         level: .warning,
                         message: message,
                         runID: runID,
                         phase: .completed,
                         progress: 1,
                         planID: planID
-                    ))
-                    fputs("AutoMAA Runner: \(message)\n", stderr)
+                    )
+                    do {
+                        try HistoryStore().append(entry)
+                    } catch {
+                        let details = SensitiveDataRedactor.redact(error.localizedDescription,
+                            sensitiveValues: configuration.clients.flatMap { $0.accounts.map(\.accountSelector) })
+                        fputs("AutoMAA Runner: 运行记录写入失败：\(details)\n", stderr)
+                    }
                 }
             }
             exit(report.isSuccess ? EXIT_SUCCESS : EXIT_FAILURE)

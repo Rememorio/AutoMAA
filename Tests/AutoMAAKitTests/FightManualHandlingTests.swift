@@ -178,7 +178,7 @@ final class FightManualHandlingTests: XCTestCase {
         let maintenance = LogEntry(level: .info, message: "引擎更新", runID: UUID(), phase: .updating)
         let review = LogEntry(level: .info, message: "人工核实", manualFightDecision: true, planID: plan,
                               clientID: client.id, accountID: client.accounts[0].id, task: .fight, roundID: UUID())
-        [original, legacy, realTask, terminal, maintenance, review].forEach(store.append)
+        try [original, legacy, realTask, terminal, maintenance, review].forEach(store.append)
         let sessions = ActivityHistory.sessions(from: store.load())
         XCTAssertEqual(Set(sessions.compactMap(\.runID)), Set([original.runID!, run, maintenance.runID!]))
         XCTAssertEqual(sessions.first { $0.runID == original.runID }?.runSummary, original.runSummary)
