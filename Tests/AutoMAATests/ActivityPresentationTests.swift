@@ -194,11 +194,26 @@ struct ActivityPresentationTests {
                                         unconfirmedSteps: 1, unnecessarySteps: 1, manuallyHandledSteps: 1)
         let run = session([.init(level: .warning, message: "本轮结束", phase: .completed, runSummary: report)])
         let caption = ActivityRunCaption(run)
-        #expect(caption.outcome.symbol == nil)
+        #expect(caption.outcome.symbol == "circle.lefthalf.filled")
         #expect(caption.text == "部分处理 · 4/7 项")
         #expect(ActivityRecordPresentation.taskCounts(run) == "4/7 项已处理 · 1 项失败 · 1 项结果未确认 · 1 项未执行")
-        #expect(ActivityOutcome.blocked.symbol == nil)
+    }
+
+    @Test("run summaries distinguish partial progress, attention and missing evidence with symbols")
+    func outcomeSymbols() {
+        #expect(ActivityOutcome.completed.symbol == "checkmark.circle")
+        #expect(ActivityOutcome.failed.symbol == "xmark.circle")
         #expect(ActivityOutcome.cancelled.symbol == "slash.circle")
+        #expect(ActivityOutcome.unfinished.symbol == "questionmark.circle")
+        for outcome: ActivityOutcome in [.partial, .partiallyHandled] {
+            #expect(outcome.symbol == "circle.lefthalf.filled")
+        }
+        for outcome: ActivityOutcome in [.blocked, .incomplete, .awaitingReview] {
+            #expect(outcome.symbol == "exclamationmark.circle")
+        }
+        for outcome: ActivityOutcome in [.running, .stopping, .handled, .weeklyPending, .recorded] {
+            #expect(outcome.symbol == nil)
+        }
     }
 
     @Test("a past session without an ending retains its status while individual progress events have no terminal icon")

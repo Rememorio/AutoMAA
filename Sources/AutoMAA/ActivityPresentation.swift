@@ -193,10 +193,12 @@ enum ActivityOutcome {
     var symbol: String? {
         switch self {
         case .completed: "checkmark.circle"
+        case .partial, .partiallyHandled: "circle.lefthalf.filled"
+        case .incomplete, .blocked, .awaitingReview: "exclamationmark.circle"
+        case .unfinished: "questionmark.circle"
         case .failed: "xmark.circle"
         case .cancelled: "slash.circle"
-        case .awaitingReview: "exclamationmark.circle"
-        case .running, .stopping, .handled, .partial, .partiallyHandled, .incomplete, .weeklyPending, .blocked, .unfinished, .recorded: nil
+        case .running, .stopping, .handled, .weeklyPending, .recorded: nil
         }
     }
 }
