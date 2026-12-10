@@ -21,11 +21,11 @@ description: macOS 上的 MAA 工作流编排器。配置客户端、账号与�
   </section>
 
   <figure class="home-preview">
-    <img class="theme-shot theme-shot-light" src="./assets/screenshots/overview-light.webp" width="2360" height="1560" decoding="async" alt="今日总览中的当前方案、剩余作战和最近运行" />
-    <img class="theme-shot theme-shot-dark" src="./assets/screenshots/overview-dark.webp" width="2360" height="1560" decoding="async" alt="今日总览中的当前方案、剩余作战和最近运行" />
+    <img class="theme-shot theme-shot-light" src="./assets/screenshots/overview-light.webp" width="2360" height="1560" decoding="async" alt="今日总览中的多账号理智、每周剿灭、下次定时和最近运行" />
+    <img class="theme-shot theme-shot-dark" src="./assets/screenshots/overview-dark.webp" width="2360" height="1560" decoding="async" alt="今日总览中的多账号理智、每周剿灭、下次定时和最近运行" />
     <figcaption>
       <div class="home-preview-summary">
-        <span>AutoMAA v0.17.6 今日总览<span class="home-caption-detail"> · 选择方案、查看剩余任务与最近结果</span></span>
+        <span>AutoMAA v0.18.0 今日总览<span class="home-caption-detail"> · 查看各账号理智、每周剿灭与方案定时</span></span>
         <a href="./guide/getting-started#认识主窗口">认识主窗口<span aria-hidden="true"> →</span></a>
       </div>
     </figcaption>
@@ -50,7 +50,6 @@ description: macOS 上的 MAA 工作流编排器。配置客户端、账号与�
   </section>
 
   <nav class="home-resources" aria-label="帮助与项目">
-    <a href="https://github.com/Rememorio/AutoMAA/tree/v0.17.11/docs">v0.17.11 使用指南</a>
     <a href="./troubleshooting/common">常见问题</a>
     <a href="./development/">参与开发</a>
     <a href="./about/credits">项目关系与致谢</a>

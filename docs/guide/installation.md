@@ -1,6 +1,6 @@
 # 下载与安装
 
-本页适用于 [AutoMAA v0.17.11](https://github.com/Rememorio/AutoMAA/releases/tag/v0.17.11)。准备好运行环境并安装后，按[首次配置](./getting-started)跑通第一个方案。
+本页适用于 [AutoMAA v0.18.0](https://github.com/Rememorio/AutoMAA/releases/tag/v0.18.0)。准备好运行环境并安装后，按[首次配置](./getting-started)跑通第一个方案。
 
 ## 系统与运行环境
 

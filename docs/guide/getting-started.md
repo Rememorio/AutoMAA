@@ -6,21 +6,33 @@
 
 首次配置从今日总览开始。已有客户端时，打开 AutoMAA 会优先回到上次选择的方案。侧栏切换方案、客户端与账号、运行记录，点击顶部的 AutoMAA 可返回总览。左下角的“帮助与公告…”打开使用文档，“查找日志…”在 Finder 打开诊断日志目录。
 
-方案中列按执行顺序列出任务，每项带一行当前配置摘要。勾选左侧复选框可启用任务，拖动任务行可调整顺序，点击任务名可在右栏编辑设置。中列顶栏的日历打开执行安排，播放按钮开始一次新的运行，旁边的圆形箭头可继续上次没做完的任务。
+选中方案后，点击中列顶栏的日历按钮打开“执行安排”，可以选择账号、设置定时和调整执行策略。运行期间只能查看。
 
-点击任务行尾的状态图标会直接打开对应日志。要按账号查看本轮结果，右键点击任务，选择“查看各账号结果”。运行中的总体进度位于侧栏底部，收起侧栏后仍可使用顶栏停止按钮。
+任务列表上方显示执行账号。只有一个账号时显示名称，多个账号时显示数量。有定时安排时，还会显示时间或定时状态。尚未选择账号时，点击“检查配置”可查看下一步。
 
-今日总览显示当前方案和参与的账号范围。点击方案名可切换方案，旁边的“开始”运行所选方案。上次还有任务可以继续时，这里也会出现“继续上次”。运行期间，页面顶部显示正在运行的方案，可直接“查看运行”或“安全停止”。MAA 维护期间，点击“查看维护”可查看进度或取消更新。
+中列按执行顺序列出任务。勾选左侧复选框可启用任务，拖动任务行可调整顺序，点击任务名可在右栏编辑设置。右键点击已产生结果的任务，选择“查看各账号结果”可比较本轮进度。点击任务行尾的状态图标会直接打开对应日志。
 
-“需要处理”和“最近运行”采用同样的分组布局。前者列出中断的任务、配置问题和定时异常。单个作战事项可就地处理，旁边的记录图标打开该账号的作战记录。“最近运行”列出最近三次方案结果，点击即可查看详情。点击“下次定时”中的时间或“定时需检查”，会直接打开该方案的定时设置。
+在今日总览点击方案名可切换方案，下方会显示所选方案的账号与下次定时。点击定时卡可直接[设置时间](./scheduling)。点击方案名旁的“开始”运行所选方案。上次还有任务可以继续时，这里也会出现“继续上次”。方案页顶栏的播放按钮和圆形箭头分别对应这两个操作。
+
+运行期间，侧栏底部显示总体进度。总览顶部显示正在运行的方案，处理多个账号时，状态行还会显示当前是第几个账号。可在这里“查看运行”或“安全停止”。MAA 维护期间，点击“查看维护”可查看进度或取消更新。
+
+“需要处理”列出中断的任务、配置问题和其他方案的定时异常。单个作战事项可就地处理，旁边的记录图标打开该账号的作战记录。“最近运行”最多列出三次方案结果。只有一项失败且能确定账号和任务时，摘要会写明两者，点击即可查看对应结果。
 
 <figure class="guide-screenshot">
-  <img class="theme-shot theme-shot-light" src="../assets/screenshots/overview-light.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="今日总览中的当前方案、作战信息和最近运行" />
-  <img class="theme-shot theme-shot-dark" src="../assets/screenshots/overview-dark.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="今日总览中的当前方案、作战信息和最近运行" />
-  <figcaption>v0.17.6 今日总览。在方案名旁开始或继续运行，下方列出剩余作战和最近结果。</figcaption>
+  <img class="theme-shot theme-shot-light" src="../assets/screenshots/overview-light.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="完整日常的三个账号、最早预计回满时间、本周剿灭、下次定时和最近运行" />
+  <img class="theme-shot theme-shot-dark" src="../assets/screenshots/overview-dark.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="完整日常的三个账号、最早预计回满时间、本周剿灭、下次定时和最近运行" />
+  <figcaption>v0.18.0 今日总览。选择“全部”可比较方案内的账号，点击账号名可查看个人进度。</figcaption>
 </figure>
 
 普通操作确认出现在所属窗口内容区右上角，约 6 秒后消失，悬停或键盘聚焦时暂停。需要修正的错误留在相关表单或页面，配置保存失败在工具栏下方提供“重试保存”；提示不会改变窗口尺寸。更新 AutoMAA 可点击左下角“检查更新…”打开软件更新窗口，更新偏好在“设置 → 通用 → 软件更新”，详见[更新指南](./updates)。
+
+## 查看账号的理智与剿灭
+
+方案只有一个账号时，总览直接展示该账号的理智、本周剿灭和方案下次定时。多个账号时默认选中“全部”，可先看哪个账号预计最早回满，再点击账号头像或摘要行看详情。切换账号只改变这里显示的信息，点击“开始”仍会运行方案选定的全部账号。
+
+- **理智**按 MAA 最近识别的数值和当时的上限估算，每 6 分钟自然恢复 1 点。上次读数已超过上限时，会保留该数值。如果之后执行了可能消耗或补充理智的步骤，或读数已满 24 小时，只显示上次读数，等待下次识别。没有读数时不会猜测当前理智。AutoMAA 无法得知你在它的工作流以外手动消耗或补充的理智，实际数值以游戏内为准。
+- **本周剿灭**按账号及服务器的游戏周显示。同一账号在其他方案中已确认打满周奖励的记录也会显示。尚待确认的结果保留待确认状态，切换方案不会把它标成已完成。
+- **方案下次定时**属于整个方案。如果理智仍在恢复，预计会在已生效的定时之前回满，卡片下方会显示相差多久，方便决定是否提前安排任务。
 
 ## 检测 MAA 环境
 
@@ -44,23 +56,27 @@
 | Bundle Identifier | 与所选游戏 App 一致，用于识别和关闭该客户端 |
 
 <figure class="guide-screenshot">
-  <img class="theme-shot theme-shot-light" src="../assets/screenshots/client-editor-light.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="添加客户端：服务器、游戏应用及展开的 MaaTools、Bundle ID 和 MAA Profile 连接详情" />
-  <img class="theme-shot theme-shot-dark" src="../assets/screenshots/client-editor-dark.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="添加客户端：服务器、游戏应用及展开的 MaaTools、Bundle ID 和 MAA Profile 连接详情" />
-  <figcaption>v0.17.5 添加客户端。展开“连接详情”，设置 MaaTools 地址、Bundle ID 与独立 MAA Profile。</figcaption>
+  <img class="theme-shot theme-shot-light" src="../assets/screenshots/client-editor-light.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="添加客户端窗口中展开的连接详情，包括 MaaTools 地址、Bundle ID 和 MAA Profile" />
+  <img class="theme-shot theme-shot-dark" src="../assets/screenshots/client-editor-dark.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="添加客户端窗口中展开的连接详情，包括 MaaTools 地址、Bundle ID 和 MAA Profile" />
+  <figcaption>v0.18.0 添加客户端。展开“连接详情”可查看连接地址、应用标识和独立的 MAA Profile。</figcaption>
 </figure>
 
 点击“添加”后选中新客户端并显示详情。客户端按列表顺序执行；选中后点击详情顶栏的铅笔图标编辑名称和连接信息。MAA Profile 是独立的配置标识，必须非空且不能重复。
 
 ## 添加账号
 
-在中列选中客户端，再点击详情顶栏的人物加号“添加账号”，填写便于辨认的名称及方案归属，再点击“添加”。保存后选中新账号；铅笔图标编辑当前对象，更多菜单或列表右键菜单提供排序和删除。取消编辑保留原选择，不会创建账号。
+在中列选中客户端，再点击详情顶栏的人物加号“添加账号”，填写便于辨认的名称及方案归属，再点击“添加”。保存后选中新账号，取消编辑保留原选择。点击铅笔图标可编辑当前对象。拖动客户端会连同其账号一起移动，账号只能在所属客户端内拖动。更多菜单或列表右键菜单也可调整顺序和删除。
 
-选中账号可查看登录方式和参与的方案。每个方案会注明自动包含所有启用账号，或已指定这个账号。客户端或账号停用时仍保留这项归属，详情会注明启用条件。点方案名称可以查看方案，返回“客户端与账号”会保留原选择。
+账号名称旁的圆标取自名称首字。列表会标出运行中、异常和停用的账号。选中账号可查看登录方式、已记录的常规恢复目标和适用的本周剿灭状态。
+
+账号详情的“最近运行”最多列出三次有该账号记录的运行。点击一条可查看该账号当次的[任务结果和日志](./workflow#查看运行记录)。缺少运行编号的旧记录会直接打开对应日志。
+
+“参与的方案”只在有定时安排或需要检查时显示时间或提示。将指针停在方案上，可以查看这个账号是自动参与还是由方案指定。客户端或账号停用时仍保留归属，详情会注明启用条件。点击方案名称可以查看方案，返回“客户端与账号”会保留原选择。
 
 <figure class="guide-screenshot">
-  <img class="theme-shot theme-shot-light" src="../assets/screenshots/client-settings-light.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="客户端与账号中的日服账号、登录方式和参与方案" />
-  <img class="theme-shot theme-shot-dark" src="../assets/screenshots/client-settings-dark.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="深色外观下的日服账号、登录方式和参与方案" />
-  <figcaption>v0.17.5 客户端与账号。选中账号后，右侧显示登录方式和参与的方案。</figcaption>
+  <img class="theme-shot theme-shot-light" src="../assets/screenshots/client-settings-light.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="主账号详情中的常规恢复目标、本周剿灭、参与的方案和最近运行" />
+  <img class="theme-shot theme-shot-dark" src="../assets/screenshots/client-settings-dark.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="主账号详情中的常规恢复目标、本周剿灭、参与的方案和最近运行" />
+  <figcaption>v0.18.0 客户端与账号。选中主账号后可查看常规恢复关卡、周奖励状态和最近两次运行。</figcaption>
 </figure>
 
 能否自动切换账号取决于服务器：
@@ -72,6 +88,14 @@
 | 国际服、日服 | 只启用一个账号，使用游戏当前已登录状态 |
 
 只有一个启用账号时，“账号匹配片段”可留空。有多个启用账号时，每个账号都必须填写登录页上非空、唯一的短片段，例如手机号末四位；韩服使用 Email 中可见且不含星号的唯一片段。不要填写密码或完整手机号。
+
+启用第二个账号时，如果第一个账号还没有匹配片段，可在同一个窗口补填并一起保存。留空会跳过缺少片段的账号。相同的匹配片段需要改为各自独有的片段。如果一个片段包含另一个启用账号的片段，游戏登录列表可能先匹配到另一个账号。升级到 v0.18.0 后，选择较短片段的方案会在运行前提示修改。仅选择较长片段且其余检查通过时，可以照常运行。
+
+<figure class="guide-screenshot">
+  <img class="theme-shot theme-shot-light" src="../assets/screenshots/account-editor-light.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="添加第二个账号时，表单同时显示新账号与已启用账号的匹配片段输入框" />
+  <img class="theme-shot theme-shot-dark" src="../assets/screenshots/account-editor-dark.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="添加第二个账号时，表单同时显示新账号与已启用账号的匹配片段输入框" />
+  <figcaption>v0.18.0 添加账号。在同一窗口为新账号和已有账号填写各自的匹配片段。</figcaption>
+</figure>
 
 国际服和日服保持片段为空，运行前确认游戏当前登录的是目标账号。第一次多账号运行时，留意登录页是否选中正确账号。AutoMAA 不保存游戏密码，也不会处理验证码。
 
@@ -86,9 +110,15 @@
 
 先选择一个模板，确认三件事：
 
-1. **对谁运行**：点击“执行安排…”，选择所有已启用账号或指定账号，再点击“应用”。所有已启用账号会包含以后新增的启用账号。
-2. **执行什么**：在任务列表中启用所需任务，直接拖动调整顺序；右键菜单也可上移、下移。任务参数属于方案，同一方案的目标账号共用这些参数。
-3. **使用哪些参数**：选择任务后，在右侧参数区选择“MAA 推荐参数”或“自定义参数”，修改自动保存。基建的“队列轮换”会尝试按游戏内预设队列换班。
+1. **选择执行账号**。点击中列顶栏的日历按钮，在“执行安排”中选择“所有已启用账号”或“指定账号”，再点击“应用”。选择前者会包含以后新增的启用账号。
+2. 在任务列表中**选择任务并调整顺序**。勾选所需任务，直接拖动排序，也可通过右键菜单上移、下移。任务参数属于方案，同一方案的目标账号共用这些参数。
+3. **设置参数**时，先点击任务名，再在右侧选择“MAA 推荐参数”或“自定义参数”，修改自动保存。基建的“队列轮换”会尝试按游戏内预设队列换班。
+
+<figure class="guide-screenshot">
+  <img class="theme-shot theme-shot-light" src="../assets/screenshots/task-settings-light.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="完整日常的账号数量、定时、五项任务及理智作战的关卡和每周剿灭设置" />
+  <img class="theme-shot theme-shot-dark" src="../assets/screenshots/task-settings-dark.webp" width="2360" height="1560" loading="lazy" decoding="async" alt="完整日常的账号数量、定时、五项任务及理智作战的关卡和每周剿灭设置" />
+  <figcaption>v0.18.0 方案任务设置。中列显示三个账号在各任务上的进度，右栏可编辑选中任务的参数。</figcaption>
+</figure>
 
 首次运行前请查看[任务配置](../tasks/)，保持定时关闭，手动确认理智药、源石和购物等消耗设置。
 

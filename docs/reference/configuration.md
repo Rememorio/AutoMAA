@@ -36,6 +36,7 @@
 | `config.json` | 客户端、账号、方案和设置 |
 | `execution-state.json` | 各方案当前轮身份、开始时间、当日轮数、成功断点及本轮作战的分阶段进度 |
 | `fight-stage-memory.json` | 每个账号记录的常规关卡与恢复状态 |
+| `account-sanity.json` | 按客户端与账号保存最近识别的理智、上限、识别时间和能否继续估算 |
 | `weekly-annihilation.json` | 按客户端、账号、服务器与游戏周保存的剿灭状态；参与方案共享，独立于轮次断点 |
 | `history.json` | 历次运行的结果、所属轮次及 MAA 更新详情。开始新轮后，上次未确认的常规作战可在历史中查看 |
 | `release-notes.json` | 更新说明缓存和阅读状态 |

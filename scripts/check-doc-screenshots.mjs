@@ -8,6 +8,8 @@ const expectedFiles = [
   "client-settings-dark.webp",
   "client-editor-light.webp",
   "client-editor-dark.webp",
+  "account-editor-light.webp",
+  "account-editor-dark.webp",
   "task-settings-light.webp",
   "task-settings-dark.webp",
   "task-results-light.webp",

@@ -16,7 +16,9 @@ open .build/AutoMAA.app --args --data-directory /tmp/automaa-development
 
 ## 上游协议范围
 
-任务生成参数与配置结构对照 [MaaCore v6.22.0](https://github.com/MaaAssistantArknights/MaaAssistantArknights/releases/tag/v6.22.0)、[MAA 集成文档](https://docs.maa.plus/zh-cn/protocol/integration.html) 和 [maa-cli v0.7.8](https://github.com/MaaAssistantArknights/maa-cli/releases/tag/v0.7.8) 的[任务 schema](https://github.com/MaaAssistantArknights/maa-cli/blob/v0.7.8/crates/maa-cli/schemas/task.schema.json)与[连接 schema](https://github.com/MaaAssistantArknights/maa-cli/blob/v0.7.8/crates/maa-cli/schemas/asst.schema.json)。临期理智药使用 `medicine_expire_days`，公招保留标签使用 `preserve_tags`；不生成旧字段 `expiring_medicine`、`skip_robot` 或已失效的 `expedite_times`。
+任务生成参数与配置结构对照 [MaaCore v6.23.3](https://github.com/MaaAssistantArknights/MaaAssistantArknights/releases/tag/v6.23.3)、[MAA 集成文档](https://docs.maa.plus/zh-cn/protocol/integration.html) 和 [maa-cli v0.7.8](https://github.com/MaaAssistantArknights/maa-cli/releases/tag/v0.7.8) 的[任务 schema](https://github.com/MaaAssistantArknights/maa-cli/blob/v0.7.8/crates/maa-cli/schemas/task.schema.json)与[连接 schema](https://github.com/MaaAssistantArknights/maa-cli/blob/v0.7.8/crates/maa-cli/schemas/asst.schema.json)。临期理智药使用 `medicine_expire_days`，公招保留标签使用 `preserve_tags`。生成器省略已弃用的 `expiring_medicine`、`skip_robot` 和 `expedite_times`。
+
+账号看板读取单次作战命令中的 `SanityBeforeStage` 回调。理智起点来自 `current_sanity`、`max_sanity` 和 `report_time`。同次命令出现后续理智变动时，该读数只用于展示上次识别结果。[MaaCore 作战理智回调](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.3/src/MaaCore/Task/Fight/FightTimesTaskPlugin.cpp)
 
 AutoMAA 提供已建模的日常任务参数；maa-cli 的 `SwitchTheme` 和 `OperProgress` 任务不在当前编排范围内。三星招聘许可保留量、基建副手换班、限时活动签到和回收站（`Recycle`）换班暂未提供配置入口；不会自动启用这些选项。基建设施按方案中明确列出的设施派发，自定义训练位参数由外部排班 JSON 交给 MaaCore 解析。maa-cli 的 Profile 连接方式、额外资源加载顺序和服务器游戏日偏移保持独立核对；作战结果与回调解析的依据见下文。
 
