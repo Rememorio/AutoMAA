@@ -2,6 +2,31 @@ import AppKit
 import AutoMAAKit
 import SwiftUI
 
+struct AccountMonogram: View {
+    let name: String
+    let isSelected: Bool
+    var size: CGFloat = 24
+
+    var body: some View {
+        Circle()
+            .fill(isSelected ? Color.maaAction : Color.secondary.opacity(0.14))
+            .frame(width: size, height: size)
+            .overlay {
+                Group {
+                    if let initial = name.first(where: { !$0.isWhitespace }) {
+                        Text(String(initial)).lineLimit(1).minimumScaleFactor(0.7)
+                    } else {
+                        Image(systemName: "person.fill")
+                    }
+                }
+                .font(.system(size: size * 0.5, weight: .medium, design: .rounded))
+                .foregroundStyle(isSelected ? Color.white : .primary)
+                .padding(size * 0.1)
+            }
+            .accessibilityHidden(true)
+    }
+}
+
 struct ClientWorkspaceDetail: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
@@ -15,8 +40,13 @@ struct ClientWorkspaceDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header.padding(.bottom, 12)
-                if let account { accountDetails(account) }
-                else { clientDetails }
+                if let account {
+                    TimelineView(.periodic(from: .now, by: 60)) { context in
+                        accountDetails(account, at: context.date)
+                    }
+                } else {
+                    clientDetails
+                }
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -35,13 +65,15 @@ struct ClientWorkspaceDetail: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            if account == nil, let icon = application.icon {
+            if let account {
+                AccountMonogram(name: account.displayName, isSelected: client.enabled && account.enabled, size: 36)
+            } else if let icon = application.icon {
                 Image(nsImage: icon).resizable().interpolation(.high).scaledToFit()
                     .frame(width: 32, height: 32)
                     .clipShape(.rect(cornerRadius: 7, style: .continuous))
                     .accessibilityHidden(true)
             } else {
-                Image(systemName: account == nil ? "desktopcomputer" : "person")
+                Image(systemName: "desktopcomputer")
                     .font(.system(size: 26, weight: .regular))
                     .foregroundStyle(.secondary).frame(width: 32, height: 32)
                     .accessibilityHidden(true)
@@ -61,8 +93,11 @@ struct ClientWorkspaceDetail: View {
 
     private var headerCaption: String {
         var parts: [String] = []
-        if account != nil { parts.append(client.displayName) }
-        if client.displayName != client.kind.title { parts.append(client.kind.title) }
+        if account != nil {
+            parts.append(client.displayName)
+        } else if client.displayName != client.kind.title {
+            parts.append(client.kind.title)
+        }
         if !client.enabled { parts.append("客户端已停用") }
         if account?.enabled == false { parts.append("账号已停用") }
         return parts.joined(separator: " · ")
@@ -122,44 +157,84 @@ struct ClientWorkspaceDetail: View {
         .padding(.vertical, 4)
     }
 
-    private func accountDetails(_ account: AccountConfiguration) -> some View {
-        let memberships = plans.compactMap { AccountPlanMembership(plan: $0, clientEnabled: client.enabled, account: account) }
-        return Group {
+    private func accountDetails(_ account: AccountConfiguration, at date: Date) -> some View {
+        let summary = AccountWorkspaceSummary(client: client, account: account, plans: plans, at: date,
+            memory: model.fightStageMemory, weekly: model.weeklyAnnihilation,
+            entries: model.activityEntries, activeRunID: model.activeRunID)
+        let matching = AccountSwitchingCheck(client: client)
+        return VStack(alignment: .leading, spacing: 0) {
             ClientDetailRow(title: "登录方式") {
-                if client.kind.maaAccountSelector(from: account.accountSelector) != nil {
-                    Text("按匹配片段切换账号")
-                } else if client.kind.supportsAccountSwitching, account.enabled, client.accounts.count(where: \.enabled) > 1 {
+                if account.enabled && matching.multipleAccountsUnsupported {
+                    ActionTextButton(title: "此服务器仅支持一个账号，调整…", symbol: "exclamationmark.circle", tint: .orange) {
+                        openEditor(.account(client.id, account.id))
+                    }.disabled(model.isWorkflowRunning)
+                } else if matching.duplicateSelectorIDs.contains(account.id) || matching.containingAccounts[account.id] != nil {
+                    let title = matching.duplicateSelectorIDs.contains(account.id) ? "匹配片段重复，修改…" : "匹配片段不唯一，修改…"
+                    ActionTextButton(title: title, symbol: "exclamationmark.circle", tint: .orange) {
+                        openEditor(.account(client.id, account.id))
+                    }.disabled(model.isWorkflowRunning)
+                } else if matching.missingSelectorIDs.contains(account.id) {
                     ActionTextButton(title: "设置账号匹配片段…", symbol: "pencil",
                                      help: "多账号运行需要唯一的匹配片段") { openEditor(.account(client.id, account.id)) }
                         .disabled(model.isWorkflowRunning)
+                } else if client.kind.maaAccountSelector(from: account.accountSelector) != nil {
+                    Text("按匹配片段切换账号")
                 } else {
                     Text("使用游戏当前登录账号")
+                }
+            }
+            if let stage = summary.stage {
+                Divider()
+                ClientDetailRow(title: "常规恢复目标") {
+                    Text(stage).textSelection(.enabled)
+                        .help("跟随常规关卡时，遇到剿灭或无法识别关卡会使用这个目标。")
+                }
+            }
+            if summary.weeklyStatus != .disabled {
+                Divider()
+                ClientDetailRow(title: "本周剿灭") {
+                    Text(summary.weeklyStatus.title)
+                        .foregroundStyle(summary.weeklyStatus == .unconfirmed ? Color.orange : .primary)
                 }
             }
             Divider()
             SectionHeading(title: "参与的方案").padding(.top, 16).padding(.bottom, 6)
             if plans.isEmpty {
                 Text("尚未创建方案").font(.callout).foregroundStyle(.secondary)
-            } else if memberships.isEmpty {
+            } else if summary.memberships.isEmpty {
                 ActionTextButton(title: "选择方案…", symbol: "checklist") { openEditor(.account(client.id, account.id)) }
                     .disabled(model.isWorkflowRunning)
             } else {
-                ForEach(memberships) { membership in
-                    Button { model.selection = .plan(membership.id) } label: {
-                        HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(membership.title)
-                                Text(membership.detail).font(.caption).foregroundStyle(.secondary)
-                            }
-                            .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 4)
-                            Image(systemName: "chevron.right").font(.caption2)
-                                .foregroundStyle(.secondary).accessibilityHidden(true)
-                        }
-                        .padding(.vertical, 9).contentShape(Rectangle())
+                ForEach(summary.memberships) { membership in
+                    let schedule = DashboardScheduleState.resolve(plan: membership.plan,
+                        isCurrent: model.isPlanScheduleCurrent(membership.plan),
+                        isInstalled: model.installedPlanIDs.contains(membership.id),
+                        isSynchronizing: model.isSynchronizingSchedules, now: date)
+                    let caption = membership.caption(schedule: schedule, at: date)
+                    DashboardSummaryRow(title: membership.title, detail: caption.map { Text($0) },
+                                        help: "查看方案「\(membership.title)」 · \(membership.detail)") {
+                        model.selection = .plan(membership.id)
                     }
-                    .buttonStyle(.plain).help("查看方案「\(membership.title)」")
-                    if membership.id != memberships.last?.id { Divider() }
+                    .accessibilityHint(membership.detail)
+                    if membership.id != summary.memberships.last?.id { Divider() }
+                }
+            }
+            if !summary.recentRuns.isEmpty {
+                SectionHeading(title: "最近运行").padding(.top, 16).padding(.bottom, 6)
+                ForEach(summary.recentRuns) { run in
+                    let detail = Text("\(run.detail) · \(run.startedAt, format: .dateTime.month().day().hour().minute())")
+                    let help = "查看「\(run.title)」中此账号的" + (run.runID == nil ? "日志" : "运行结果")
+                    DashboardSummaryRow(title: run.title, detail: detail, symbol: run.issue?.symbol,
+                                        tint: run.issue?.color ?? .secondary, help: help) {
+                        if let runID = run.runID {
+                            model.showActivity(runID: runID, accountEntryID: run.entryID)
+                        } else {
+                            model.showActivityLog(sessionID: run.id, entryID: run.entryID)
+                        }
+                    }
+                    .lineLimit(1)
+                    .accessibilityHint(help)
+                    if run.id != summary.recentRuns.last?.id { Divider() }
                 }
             }
         }
@@ -178,28 +253,6 @@ struct ClientWorkspaceDetail: View {
             .font(.callout)
     }
 
-}
-
-struct AccountPlanMembership: Identifiable {
-    let id: UUID
-    let title: String
-    let detail: String
-
-    init?(plan: AutomationPlan, clientEnabled: Bool, account: AccountConfiguration) {
-        guard plan.includesAllEnabledAccounts || plan.accountIDs.contains(account.id) else { return nil }
-        id = plan.id
-        title = plan.displayName
-        let pending: String
-        switch (clientEnabled, account.enabled) {
-        case (true, true):
-            detail = plan.includesAllEnabledAccounts ? "自动包含所有已启用账号" : "方案已指定此账号"
-            return
-        case (false, true): pending = "客户端"
-        case (true, false): pending = "账号"
-        case (false, false): pending = "客户端和账号"
-        }
-        detail = plan.includesAllEnabledAccounts ? "启用\(pending)后自动参与" : "方案已指定，启用\(pending)后参与"
-    }
 }
 
 private struct ClientDetailRow<Content: View>: View {

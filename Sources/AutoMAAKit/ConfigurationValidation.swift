@@ -54,6 +54,43 @@ public enum MAAProfileName {
     }
 }
 
+package struct AccountSwitchingCheck: Equatable, Sendable {
+    package let requiresSelectors: Bool
+    package let multipleAccountsUnsupported: Bool
+    package let missingSelectorIDs: Set<UUID>
+    package let duplicateSelectorIDs: Set<UUID>
+    /// For each ambiguous shorter selector, the enabled accounts that also contain it.
+    package let containingAccounts: [UUID: Set<UUID>]
+
+    package init(client: ClientConfiguration) {
+        let enabled = client.accounts.filter(\.enabled)
+        requiresSelectors = enabled.count > 1 && client.kind.supportsAccountSwitching
+        multipleAccountsUnsupported = enabled.count > 1 && !client.kind.supportsAccountSwitching
+        guard requiresSelectors else {
+            missingSelectorIDs = []
+            duplicateSelectorIDs = []
+            containingAccounts = [:]
+            return
+        }
+        var groups = Dictionary(grouping: enabled) {
+            client.kind.maaAccountSelector(from: $0.accountSelector)?.lowercased() ?? ""
+        }
+        missingSelectorIDs = Set((groups.removeValue(forKey: "") ?? []).map(\.id))
+        duplicateSelectorIDs = Set(groups.values.filter { $0.count > 1 }.flatMap { $0.map(\.id) })
+        let selectors = enabled.compactMap { account in
+            client.kind.maaAccountSelector(from: account.accountSelector).map { (id: account.id, text: $0) }
+        }
+        var containing: [UUID: Set<UUID>] = [:]
+        for short in selectors {
+            for long in selectors where short.text.utf8.count < long.text.utf8.count &&
+                long.text.range(of: short.text, options: .literal) != nil {
+                containing[short.id, default: []].insert(long.id)
+            }
+        }
+        containingAccounts = containing
+    }
+}
+
 public enum ConfigurationValidator {
     public static func structuralProblems(in configuration: AppConfiguration) -> [ConfigurationProblem] {
         var result: [ConfigurationProblem] = []
@@ -252,7 +289,7 @@ public enum ConfigurationValidator {
                 ))
             }
 
-            let enabledAccounts = client.accounts.filter(\.enabled)
+            let switching = AccountSwitchingCheck(client: client)
             let targetAccounts = client.accounts.filter(plan.includes)
             if plan.fight.enabled, !plan.fight.usesCustomSettings || plan.fight.stageStrategy != .fixed {
                 for account in targetAccounts where !FightStagePolicy.canResumeWithoutSettingRegularTarget(
@@ -276,7 +313,7 @@ public enum ConfigurationValidator {
                 ))
             }
             if !client.kind.supportsAccountSwitching {
-                if enabledAccounts.count > 1 {
+                if switching.multipleAccountsUnsupported {
                     result.append(.init(
                         id: "client-\(client.id)-account-switch-unsupported",
                         severity: .error,
@@ -294,8 +331,8 @@ public enum ConfigurationValidator {
                         repairTarget: .account(clientID: client.id, accountID: account.id)
                     ))
                 }
-            } else if enabledAccounts.count > 1 {
-                for account in targetAccounts where account.accountSelector.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            } else if switching.requiresSelectors {
+                for account in targetAccounts where switching.missingSelectorIDs.contains(account.id) {
                     result.append(.init(
                         id: "account-\(account.id)-selector-empty",
                         severity: .warning,
@@ -304,16 +341,22 @@ public enum ConfigurationValidator {
                         repairTarget: .account(clientID: client.id, accountID: account.id)
                     ))
                 }
-                let selectors = enabledAccounts
-                    .map { $0.accountSelector.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-                    .filter { !$0.isEmpty }
-                if Set(selectors).count != selectors.count {
+                if !switching.duplicateSelectorIDs.isEmpty {
                     result.append(.init(
                         id: "client-\(client.id)-selector-duplicate",
                         severity: .error,
                         message: "\(clientName) 的账号片段不能重复",
                         scope: .plan(plan.id),
                         repairTarget: .client(client.id)
+                    ))
+                }
+                for account in targetAccounts where switching.containingAccounts[account.id] != nil {
+                    result.append(.init(
+                        id: "account-\(account.id)-selector-contained",
+                        severity: .error,
+                        message: "此账号的匹配片段被同客户端其他账号的片段包含，请改用唯一片段。",
+                        scope: .plan(plan.id),
+                        repairTarget: .account(clientID: client.id, accountID: account.id)
                     ))
                 }
             }

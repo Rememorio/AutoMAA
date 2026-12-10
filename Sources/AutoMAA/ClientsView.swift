@@ -40,28 +40,47 @@ struct ClientsView: View {
     }
 
     private var clientList: some View {
-        List(selection: Binding(get: { model.clientsSelection }, set: { selection in
+        let clients = model.configuration.clients
+        let order = ClientListOrder(clients)
+        let planID = model.isWorkflowRunning ? model.activePlanID : model.currentPlanID
+        let plan = model.configuration.plans.first { $0.id == planID }
+        let progress = plan.map { model.accountProgress(for: $0).rows } ?? []
+        let statuses = Dictionary(uniqueKeysWithValues: progress.map { ($0.id, $0) })
+        return List(selection: Binding(get: { model.clientsSelection }, set: { selection in
             if let selection { model.clientsSelection = selection }
         })) {
-            ForEach(Array(model.configuration.clients.enumerated()), id: \.element.id) { index, client in
-                clientRow(client)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
-                    .listRowSeparator(index == 0 ? .hidden : .visible, edges: .top)
-                    .listRowSeparator(.hidden, edges: .bottom)
-                    .tag(ClientWorkspaceSelection.client(client.id))
-                    .contextMenu { clientMenu(client, index: index) }
-                ForEach(Array(client.accounts.enumerated()), id: \.element.id) { index, account in
-                    accountRow(account, client: client)
-                        .listRowInsets(EdgeInsets(top: 7, leading: 32, bottom: 7, trailing: 14))
-                        .listRowSeparator(.hidden)
-                        .tag(ClientWorkspaceSelection.account(clientID: client.id, accountID: account.id))
-                        .contextMenu { accountMenu(account, client: client, index: index) }
+            ForEach(order.rows) { row in
+                let client = clients[row.clientIndex]
+                Group {
+                    if let index = row.accountIndex {
+                        let account = client.accounts[index]
+                        let status = statuses[ActivityAccountID(client: client.id, account: account.id)]
+                        accountRow(account, client: client, status: status, planName: plan?.displayName)
+                            .listRowInsets(EdgeInsets(top: 5, leading: 32, bottom: 5, trailing: 14))
+                            .listRowSeparator(.hidden)
+                            .contextMenu { accountMenu(account, client: client, index: index) }
+                            .moveDisabled(model.isWorkflowRunning || client.accounts.count < 2)
+                    } else {
+                        clientRow(client)
+                            .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
+                            .listRowSeparator(row.clientIndex == 0 ? .hidden : .visible, edges: .top)
+                            .listRowSeparator(.hidden, edges: .bottom)
+                            .contextMenu { clientMenu(client, index: row.clientIndex) }
+                            .moveDisabled(model.isWorkflowRunning || clients.count < 2)
+                    }
                 }
+                .tag(row.id)
+            }
+            .onMove { source, destination in
+                guard !model.isWorkflowRunning,
+                      let moved = order.moving(source, to: destination, in: model.configuration.clients) else { return }
+                model.configuration.clients = moved
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .accessibilityLabel("客户端与账号")
+        .accessibilityHint("可拖动客户端或在同一客户端内拖动账号，也可从菜单上移或下移")
     }
 
     private func clientRow(_ client: ClientConfiguration) -> some View {
@@ -86,16 +105,28 @@ struct ClientsView: View {
                              client.enabled ? "" : "已停用"].filter { !$0.isEmpty }.joined(separator: "，"))
     }
 
-    private func accountRow(_ account: AccountConfiguration, client: ClientConfiguration) -> some View {
+    private func accountRow(_ account: AccountConfiguration, client: ClientConfiguration,
+                            status: PlanAccountProgress.Row?, planName: String?) -> some View {
         let active = client.enabled && account.enabled
-        let state = client.enabled ? (account.enabled ? "" : "账号已停用") : "所属客户端已停用"
-        return HStack(spacing: 7) {
-            Image(systemName: "person").foregroundStyle(.secondary)
-                .frame(width: 16).accessibilityHidden(true)
+        let selected = model.clientsSelection == .account(clientID: client.id, accountID: account.id)
+        let indicator = ActivityOutcome.accountListIndicator(status?.outcome, hasMatchingIssue: status?.hasMatchingIssue == true)
+        let state = if !client.enabled { "所属客户端已停用" }
+            else if !account.enabled { "账号已停用" }
+            else if let indicator, let status, let planName {
+                "「\(planName)」" + (indicator == .running ? "进行中 · " : "") + status.detail
+            } else { "" }
+        return HStack(spacing: 8) {
+            AccountMonogram(name: account.displayName, isSelected: selected && active)
             Text(account.displayName).font(.body).lineLimit(2)
                 .foregroundStyle(active ? .primary : .secondary)
             Spacer(minLength: 0)
-            if !active { Image(systemName: "pause.circle").foregroundStyle(.secondary) }
+            if !active {
+                Image(systemName: "pause.circle").foregroundStyle(.secondary)
+            } else if let indicator {
+                let liveSymbol = indicator == .running ? "play.circle.fill" : "stop.circle"
+                Image(systemName: indicator.symbol ?? liveSymbol)
+                    .foregroundStyle(selected ? Color.primary : indicator.color)
+            }
         }
         .contentShape(Rectangle())
         .help([account.displayName, state].filter { !$0.isEmpty }.joined(separator: " · "))

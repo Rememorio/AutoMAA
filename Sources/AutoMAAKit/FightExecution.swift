@@ -279,6 +279,11 @@ struct FightObservation: Sendable {
     private var hasSettlementGap = false
     private var unrecognizedSettlements = 0
     private var sanityBeforeStage: Int?
+    private(set) var sanityReading: SanityReading?
+    private(set) var mayHaveChangedSanity = false
+    private var lastSanityChangeAt: Date?
+    private var reportedFightCount = 0
+    private var hasReadingForFightTimes = false
     private var insufficientAtLastCheck = false
     private var timesLimit = false
     private var enteredFightLoop = false
@@ -303,6 +308,7 @@ struct FightObservation: Sendable {
         let kind = line[marker.upperBound..<brace].trimmingCharacters(in: .whitespaces)
         let details = event["details"] as? [String: Any] ?? [:]
         let task = (details["task"] as? String ?? "").split(separator: "@").last.map(String.init) ?? ""
+        observeSanity(kind: kind, event: event, details: details, task: task, prefix: line[..<marker.lowerBound])
         let inFightLoop = (event["first"] as? [String]) == ["FightBegin"]
         if task == "LastOrCurBattleBegin" || event["subtask"] as? String == "StageNavigationTask" {
             navigationStarted = true
@@ -421,6 +427,87 @@ struct FightObservation: Sendable {
             activeSeries = nil
         }
         if hasWeeklyProgress, let limit, limit[0] >= limit[1] { weeklyLimit = true }
+    }
+
+    private static let sanityChangingTasks: Set<String> = [
+        "StartButton2", "StartButton2TryAgain", "AnnihilationConfirm", "AnnihilationPrtsRecordConfirm",
+        "PRTS1", "PRTS2", "PRTS3", "EndOfAction", "EndOfActionAnnihilation", "FightMissionFailed",
+        "FightMissionFailedAndStop", "AbandonAction", "OfflineConfirmAfterBattle", "CheckLevelUp",
+        "MedicineConfirm", "ExpiringMedicineConfirm", "MedicineConfirmed", "StoneConfirm"
+    ]
+
+    private mutating func observeSanity(kind: String, event: [String: Any], details: [String: Any],
+                                        task: String, prefix: Substring) {
+        guard !chainCompleted, !chainFailed else { return }
+        let subtask = event["subtask"] as? String
+        let what = event["what"] as? String
+        let isReading = kind == "SubTaskExtraInfo" && what == "SanityBeforeStage"
+            && (subtask == nil || subtask == "FightTimesTask")
+        let isFightTimes = kind == "SubTaskExtraInfo" && what == "FightTimes"
+            && (subtask == nil || subtask == "FightTimesTask")
+        let mayChange: Bool = switch kind {
+        case "SubTaskStart", "SubTaskCompleted":
+            (subtask == nil || subtask == "ProcessTask") && Self.sanityChangingTasks.contains(task)
+        case "SubTaskExtraInfo":
+            what == "StageDrops" || what == "StageQueueMissionCompleted" || what == "UseMedicine"
+        case "SubTaskError":
+            subtask == "RecognizeDrops" || subtask == "CheckStageValid"
+        default: false
+        }
+        guard isReading || mayChange || isFightTimes else { return }
+        // The callback marker must begin a log message. OCR and other diagnostic text may quote it.
+        guard prefix.isEmpty || prefix.wholeMatch(of: #/(?:\[[^\[\]\r\n]+\]\s*)+/#) != nil else { return }
+        let loggedAt = prefix.firstIndex(of: "]").flatMap { Self.coreTimestamp(String(prefix.dropFirst()[..<$0])) }
+        var unobservedFights = false
+        if isFightTimes {
+            // Core reports the cumulative count just after the stage reading, even when no next battle starts.
+            if let finished = Self.coreInteger(details["times_finished"]), finished > reportedFightCount {
+                reportedFightCount = finished
+                mayHaveChangedSanity = true
+                unobservedFights = !hasReadingForFightTimes
+            }
+            hasReadingForFightTimes = false
+        }
+        if mayChange || unobservedFights {
+            mayHaveChangedSanity = true
+            hasReadingForFightTimes = false
+            sanityReading?.isReliable = false
+            if let loggedAt { lastSanityChangeAt = max(lastSanityChangeAt ?? loggedAt, loggedAt) }
+            return
+        }
+        guard isReading else { return }
+        hasReadingForFightTimes = false
+        guard let current = Self.coreInteger(details["current_sanity"]),
+              let maximum = Self.coreInteger(details["max_sanity"]),
+              SanityReading.isValid(current: current, maximum: maximum),
+              let timestamp = details["report_time"] as? String,
+              let observedAt = Self.coreTimestamp(timestamp), observedAt <= Date(),
+              loggedAt.map({ observedAt <= $0 }) ?? true,
+              lastSanityChangeAt.map({ observedAt >= $0 }) ?? true,
+              sanityReading.map({ observedAt > $0.observedAt }) ?? true else { return }
+        sanityReading = SanityReading(current: current, maximum: maximum, observedAt: observedAt)
+        hasReadingForFightTimes = true
+    }
+
+    private static func coreInteger(_ value: Any?) -> Int? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              !["f", "d"].contains(String(cString: number.objCType)),
+              let value = Int32(exactly: number) else { return nil }
+        return Int(value)
+    }
+
+    private static let coreDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .autoupdatingCurrent
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+        return formatter
+    }()
+
+    private static func coreTimestamp(_ text: String) -> Date? {
+        guard text.utf8.count == 23, let date = coreDateFormatter.date(from: text),
+              coreDateFormatter.string(from: date) == text else { return nil }
+        return date
     }
 
     func result(for command: CommandResult, configuredStage: String?, cancelled: Bool = false) -> FightResult {

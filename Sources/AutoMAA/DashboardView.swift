@@ -10,7 +10,7 @@ struct DashboardView: View {
             let snapshot = model.dashboardSnapshot(at: context.date)
             VStack(spacing: 0) {
                 if model.isWorkflowRunning {
-                    DashboardOperationView(plan: snapshot.focusedPlan?.plan)
+                    DashboardOperationView(summary: snapshot.focusedPlan, date: context.date)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(PageLayout.inset)
                         .frame(maxWidth: PageLayout.readingWidth)
@@ -18,10 +18,23 @@ struct DashboardView: View {
                 }
                 AppPage(width: PageLayout.readingWidth) {
                     if !model.isWorkflowRunning {
-                        DashboardFocusView(summary: snapshot.focusedPlan, blocker: snapshot.focusedBlocker)
+                        DashboardFocusView(summary: snapshot.focusedPlan, blocker: snapshot.focusedBlocker, date: context.date)
                     }
-                    if let next = snapshot.upcoming.first { nextSchedule(next, at: context.date) }
-                    if !snapshot.attention.isEmpty { attention(snapshot.attention, focusedID: snapshot.focusedPlan?.id) }
+                    if let summary = snapshot.focusedPlan, summary.accountCount > 0 {
+                        DashboardAccountBoard(accounts: model.dashboardAccounts(for: summary, at: context.date),
+                                              scheduleNeedsAttention: summary.schedule == .needsAttention,
+                                              planName: summary.plan.displayName) {
+                            model.showArrangement(for: summary.id, opensAtSchedule: true)
+                        }
+                        .id(summary.id)
+                    }
+                    if let next = snapshot.nextOtherSchedule { nextSchedule(next, at: context.date) }
+                    let items = snapshot.attention.filter { item in
+                        guard !model.configuration.clients.isEmpty, let summary = snapshot.focusedPlan,
+                              !model.isMAAMaintenanceRunning else { return true }
+                        return item.destination != .schedule(summary.id)
+                    }
+                    if !items.isEmpty { attention(items, focusedID: snapshot.focusedPlan?.id) }
                     if !snapshot.recentRuns.isEmpty { recentActivity(snapshot.recentRuns) }
                 }
             }
@@ -72,7 +85,7 @@ struct DashboardView: View {
     }
 
     private func nextSchedule(_ plan: DashboardPlanSummary, at date: Date) -> some View {
-        DashboardSummaryRow(title: "下次定时 · \(plan.schedule.title(relativeTo: date))",
+        DashboardSummaryRow(title: plan.schedule.overviewTitle(at: date),
                             detail: Text(plan.plan.displayName), symbol: "calendar",
                             help: "查看「\(plan.plan.displayName)」的定时设置") {
             model.showArrangement(for: plan.id, opensAtSchedule: true)
@@ -91,16 +104,33 @@ struct DashboardView: View {
             summaryRows(sessions) { group in
                 let session = group.latest
                 let title = ActivityRecordPresentation.title(session, plans: model.configuration.plans)
-                let detail = ActivityRunCaptionLabel(caption: .init(session, attempts: group.earlier.count + 1),
-                                                   date: session.startedAt)
-                DashboardSummaryRow(title: title, detail: detail, help: "查看「\(title)」的完整运行结果") {
-                    if let runID = session.runID { model.showActivity(runID: runID) }
-                    else {
+                let failure = DashboardTaskFailure(session, clients: model.configuration.clients)
+                let help = failure.map { "查看失败结果 · \($0.title)" } ?? "查看「\(title)」的完整运行结果"
+                DashboardSummaryRow(title: title, detail: recentDetail(group, failure: failure), help: help) {
+                    model.activityRecordSection = .results
+                    if let runID = session.runID {
+                        model.showActivity(runID: runID, accountEntryID: failure?.entryID)
+                    } else {
                         model.showAllActivity()
                         model.activitySelection = .session(session.id)
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func recentDetail(_ group: ActivityHistoryGroup, failure: DashboardTaskFailure?) -> some View {
+        let session = group.latest
+        if let failure {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                ActivityOutcomeIcon(outcome: session.outcome)
+                Text(failure.title).foregroundStyle(.primary)
+                Text("· \(session.startedAt, format: .dateTime.month().day().hour().minute())")
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            ActivityRunCaptionLabel(caption: .init(session, attempts: group.earlier.count + 1), date: session.startedAt)
         }
     }
 
@@ -125,7 +155,7 @@ struct DashboardView: View {
     }
 }
 
-private struct DashboardSummaryRow<Detail: View>: View {
+struct DashboardSummaryRow<Detail: View>: View {
     let title: String
     let detail: Detail
     var symbol: String?

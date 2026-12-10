@@ -20,7 +20,7 @@ enum DashboardScheduleState: Equatable {
 
     func title(relativeTo now: Date, calendar: Calendar = .current) -> String {
         switch self {
-        case .unscheduled: return "未设定时"
+        case .unscheduled: return "定时未设置"
         case .synchronizing: return "定时同步中"
         case .needsAttention: return "定时需检查"
         case let .scheduled(date):
@@ -36,6 +36,12 @@ enum DashboardScheduleState: Equatable {
             return "\(day) \(formatter.string(from: date))"
         }
     }
+
+    func overviewTitle(at date: Date) -> String {
+        let label = title(relativeTo: date)
+        if case .scheduled = self { return "下次定时 · \(label)" }
+        return label
+    }
 }
 
 struct DashboardPlanSummary: Identifiable {
@@ -44,8 +50,9 @@ struct DashboardPlanSummary: Identifiable {
     let readiness: PlanReadiness
     let runState: PlanRunState
     let schedule: DashboardScheduleState
-    let accountCount: Int
-    let clientCount: Int
+    let accounts: PlanAccountScope
+    var accountCount: Int { accounts.targets.count }
+    var clientCount: Int { accounts.clientCount }
 
     enum Actions: Equatable {
         case checkConfiguration
@@ -64,7 +71,8 @@ struct DashboardPlanSummary: Identifiable {
         .resolve(runState: runState, progress: progress, readiness: readiness)
     }
     var scope: String {
-        accountCount == 0 ? "尚未选择账号" : "\(clientCount) 个客户端 · \(accountCount) 个账号"
+        guard progress.resumableRoundID != nil, progress.remainingCount > 0 else { return accounts.overviewTitle }
+        return "\(accounts.overviewTitle) · 剩余 \(progress.remainingCount) 项任务"
     }
 
     init(plan: AutomationPlan, configuration: AppConfiguration, progress: PlanContinuation,
@@ -74,9 +82,33 @@ struct DashboardPlanSummary: Identifiable {
         self.readiness = readiness
         self.runState = runState
         self.schedule = schedule
-        let clients = configuration.clients.filter { $0.enabled && $0.accounts.contains(where: plan.includes) }
-        clientCount = clients.count
-        accountCount = clients.reduce(0) { $0 + $1.accounts.filter(plan.includes).count }
+        accounts = PlanAccountScope(plan: plan, clients: configuration.clients)
+    }
+}
+
+struct DashboardTaskFailure {
+    let entryID: UUID
+    let title: String
+
+    init?(_ session: ActivitySession, clients: [ClientConfiguration]) {
+        guard let run = session.runSummary, run.failedSteps == 1,
+              run.unconfirmedSteps == 0, run.unexecutedSteps == 0,
+              [.partial, .partiallyHandled, .failed].contains(session.outcome) else { return nil }
+        // Use the final outcome for each task so a successful retry clears its earlier error.
+        let failures = ActivityAccountSummary.groups(in: session).flatMap(\.outcomes).filter {
+            $0.level == .error || $0.fightResult?.status == .failed
+        }
+        guard failures.count == 1, let entry = failures.first, let task = entry.task,
+              let client = clients.first(where: { $0.id == entry.clientID }),
+              let account = client.accounts.first(where: { $0.id == entry.accountID }),
+              !client.accounts.contains(where: { $0.id != account.id && $0.displayName == account.displayName })
+        else { return nil }
+        let ambiguous = clients.contains { other in
+            other.id != client.id && other.accounts.contains { $0.displayName == account.displayName }
+        }
+        let name = ambiguous ? "\(client.displayName) · \(account.displayName)" : account.displayName
+        entryID = entry.id
+        title = "\(name) · \(task.title)失败"
     }
 }
 
@@ -112,7 +144,7 @@ struct DashboardSnapshot {
     let focusedPlan: DashboardPlanSummary?
     let focusedBlocker: String?
     let attention: [DashboardAttentionItem]
-    let upcoming: [DashboardPlanSummary]
+    let nextOtherSchedule: DashboardPlanSummary?
     let recentRuns: [ActivityHistoryGroup]
 
     init(plans: [DashboardPlanSummary], currentPlanID: UUID?, activePlanID: UUID?, activeRunID: UUID?,
@@ -133,16 +165,18 @@ struct DashboardSnapshot {
         } else {
             focusedBlocker = blocker?.dashboardTitle
         }
-        upcoming = plans.filter { if case .scheduled = $0.schedule { true } else { false } }
-            .sorted {
-                guard case let .scheduled(left) = $0.schedule, case let .scheduled(right) = $1.schedule else { return false }
-                return left < right
-            }
+        let next = plans.compactMap { plan -> (plan: DashboardPlanSummary, date: Date)? in
+            guard case let .scheduled(date) = plan.schedule else { return nil }
+            return (plan, date)
+        }.min { $0.date < $1.date }?.plan
+        let inlineScheduleID = hasClients ? focusedPlan?.id : nil
+        nextOtherSchedule = next?.id == inlineScheduleID ? nil : next
         let history = ActivityHistory.sessions(from: entries).filter { !(isRunning && activeRunID != nil && $0.runID == activeRunID) }
         recentRuns = Array(ActivityHistoryGroup.groups(history).filter { $0.latest.planID != nil }.prefix(3))
         let onboarding = !hasClients && recentRuns.isEmpty && !isRunning
         attention = Self.attentionItems(plans, focusedID: focusedPlan?.id, isRunning: isRunning).filter { item in
             if onboarding, case .readiness = item.destination { return false }
+            if case let .schedule(planID) = item.destination, planID == inlineScheduleID { return false }
             return item.id != blocker?.dashboardID
         }
     }

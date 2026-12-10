@@ -230,6 +230,12 @@ struct ActivityCurrentRunView: View {
 
     var body: some View {
         let session = self.session
+        let entries = session?.entries ?? []
+        let progress = model.configuration.plans.first(where: { $0.id == model.activePlanID }).map { plan in
+            ActivityRunProgress(plan: plan, clients: model.configuration.clients,
+                                statuses: model.taskStatuses(for: plan), entries: entries)
+        }
+        let account = progress?.filter(model.activityAccountFilter)
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -245,12 +251,17 @@ struct ActivityCurrentRunView: View {
                     Text(WorkspaceRunControlState(model: model).stopHelp)
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                if let progress {
+                    ActivityProgressHeader(progress: progress, sessionID: session?.id)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16).padding(.vertical, 10)
             Divider()
-            ActivityLiveLog(entries: session?.entries ?? [], navigation: session?.id == navigation?.sessionID ? navigation : nil,
+            ActivityLiveLog(entries: progress?.entries(entries, for: account) ?? entries,
+                            navigation: session?.id == navigation?.sessionID ? navigation : nil,
                             followsLatest: $followsLatest)
+                .id(account)
                 .id(model.activeRunID)
                 .padding(.horizontal, 16).padding(.vertical, 10)
         }

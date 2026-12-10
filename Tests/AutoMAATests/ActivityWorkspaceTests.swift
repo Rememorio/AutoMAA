@@ -800,6 +800,37 @@ struct ActivityWorkspaceTests {
         return try #require(PDFDocument(data: pdf as Data))
     }
 
+    @Test("account history opens its own result and account changes do not hide log destinations")
+    @MainActor
+    func openAccountResult() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = makeModel(root: root)
+        let client = model.configuration.clients[0]
+        let plan = model.configuration.plans[0]
+        let run = UUID()
+        let history = HistoryStore(directories: model.directories)
+        let first = LogEntry(level: .error, message: "基建失败", runID: run, phase: .runningTask,
+                             planID: plan.id, clientID: client.id, accountID: client.accounts[0].id, task: .infrast)
+        let other = LogEntry(level: .success, message: "基建完成", runID: run, phase: .runningTask,
+                             planID: plan.id, clientID: client.id, accountID: UUID(), task: .infrast)
+        try history.append(first)
+        try history.append(other)
+        model.activityRecordSection = .process
+        model.showActivity(runID: run, accountEntryID: first.id)
+        let session = try #require(ActivityHistory.sessions(from: model.activityEntries).first)
+        #expect(model.activityAccountFilter == first.activityAccountID)
+        #expect(model.activityRecordSection == .results)
+        model.showActivityLog(sessionID: session.id, entryID: first.id)
+        #expect(model.activityAccountFilter == first.activityAccountID)
+        #expect(model.activityRecordSection == .process && model.activityLogFocus?.entryID == first.id)
+        model.showActivityLog(sessionID: session.id, entryID: other.id)
+        #expect(model.activityAccountFilter == nil && model.activityLogFocus?.entryID == other.id)
+        model.activityAccountFilter = other.activityAccountID
+        model.activitySelection = nil
+        #expect(model.activityAccountFilter == nil)
+    }
+
     @MainActor
     private func makeModel(root: URL) -> AppModel {
         let model = AppModel(

@@ -434,6 +434,7 @@ private actor FightTestCommands: CommandRunning {
         let taskJSON: Data
         let statePath: String?
         let stateBeforeDispatch: ExecutionState
+        let sanityBeforeDispatch: AccountSanityState?
         let weeklyBeforeDispatch: WeeklyAnnihilationState
     }
     var replies: [Reply]
@@ -475,6 +476,7 @@ private actor FightTestCommands: CommandRunning {
         let data = try Data(contentsOf: directories.maaConfig.appending(path: "tasks/\(name).json"))
         calls.append(Call(name: name, taskJSON: data, statePath: environment["MAA_STATE_DIR"],
                           stateBeforeDispatch: ExecutionStateStore(directories: directories).loadSnapshot(),
+                          sanityBeforeDispatch: try? AccountSanityStore(directories: directories).load(),
                           weeklyBeforeDispatch: try WeeklyAnnihilationStore(directories: directories).load()))
         let reply = replies.isEmpty ? Reply(result: command()) : replies.removeFirst()
         if let callbacks = reply.callbacks, let path = environment["MAA_STATE_DIR"] {
@@ -571,6 +573,70 @@ private final class FightFixture {
 
 @MainActor
 final class FightWorkflowTests: XCTestCase {
+    func testSanityIsRestoredAfterRejectedStageButStaysStaleAfterMissingCallbacks() async throws {
+        for (reply, reliable) in [(navigationFailure, true), ("", false)] {
+            let fixture = try FightFixture()
+            defer { fixture.cleanup() }
+            let store = AccountSanityStore(directories: fixture.directories)
+            let reading = SanityReading(current: 54, maximum: 135, observedAt: fixture.now)
+            try store.record(reading, client: fixture.client, account: fixture.account)
+            let (_, calls) = await fixture.run([.init(result: command(exit: 1), callbacks: reply)])
+            XCTAssertEqual(calls.count, 1)
+            XCTAssertEqual(calls.first?.sanityBeforeDispatch?.reading(client: fixture.client, account: fixture.account)?.isReliable, false)
+            let saved = try XCTUnwrap(store.load().reading(client: fixture.client, account: fixture.account))
+            XCTAssertEqual(saved.observedAt, reading.observedAt)
+            XCTAssertEqual(saved.isReliable, reliable)
+        }
+    }
+
+    func testReadingAfterSettlementSurvivesASkippedFightAndExpiresWhenCreditFightIsDispatched() async throws {
+        let fixture = try FightFixture()
+        defer { fixture.cleanup() }
+        let store = AccountSanityStore(directories: fixture.directories)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+        fixture.now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970) - 60)
+        func settledFight(at date: Date) -> String {
+            let time = formatter.string(from: date)
+            let reading = callback("SubTaskExtraInfo", #"{"taskchain":"Fight","subtask":"FightTimesTask","what":"SanityBeforeStage","details":{"current_sanity":12,"max_sanity":135,"report_time":"\#(time)"}}"#)
+            return [chainStart, battleStart, stageDrops, reading,
+                    callback("TaskChainCompleted", #"{"taskchain":"Fight"}"#)].joined(separator: "\n")
+        }
+        let (older, _) = await fixture.run([.init(result: command(), callbacks: settledFight(at: fixture.now.addingTimeInterval(-120)))])
+        XCTAssertTrue(older.isSuccess)
+        XCTAssertNil(try store.load().reading(client: fixture.client, account: fixture.account))
+        let (first, _) = await fixture.run([.init(result: command(), callbacks: settledFight(at: fixture.now))], request: .newRound)
+        XCTAssertTrue(first.isSuccess)
+        let reading = try XCTUnwrap(store.load().reading(client: fixture.client, account: fixture.account))
+        XCTAssertEqual(reading.current, 12)
+        XCTAssertEqual(reading.maximum, 135)
+        XCTAssertTrue(reading.isReliable)
+        let (_, skipped) = await fixture.run([])
+        XCTAssertTrue(skipped.isEmpty)
+        XCTAssertEqual(try store.load().reading(client: fixture.client, account: fixture.account), reading)
+
+        fixture.plan.fight.enabled = false
+        fixture.plan.mall.enabled = true
+        fixture.plan.mall.creditFight = true
+        fixture.plan.mall.usesCustomSettings = false
+        _ = await fixture.run([], request: .newRound)
+        XCTAssertEqual(try store.load().reading(client: fixture.client, account: fixture.account), reading)
+        fixture.plan.mall.usesCustomSettings = true
+        _ = await fixture.run([], request: .newRound)
+        XCTAssertEqual(try store.load().reading(client: fixture.client, account: fixture.account)?.isReliable, false)
+    }
+
+    func testUnreadableSanityCacheDoesNotAffectFightCompletion() async throws {
+        let fixture = try FightFixture()
+        defer { fixture.cleanup() }
+        try Data("damaged".utf8).write(to: fixture.directories.accountSanity)
+        let (report, _) = await fixture.run([.init(result: command("Fight 1-7 1 times"))])
+        XCTAssertTrue(report.isSuccess)
+        XCTAssertTrue(fixture.state.completedSteps.contains(fixture.step.key))
+        XCTAssertTrue(fixture.runtime.events.contains { $0.log.level == .warning && $0.message.contains("理智记录") })
+    }
+
     func testConfirmedRegularSettlementAfterDropRecognitionErrorPersistsAndRunsAward() async throws {
         let fixture = try FightFixture(award: true)
         defer { fixture.cleanup() }

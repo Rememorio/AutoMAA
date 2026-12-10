@@ -86,20 +86,7 @@ struct PlanEditorView: View {
         let pendingTasks = Set(progress.taskStepsNeedingAttention.map(\.task))
         let canReorder = !model.isWorkflowRunning && statuses.taskOrder == plan.stepOrder
         return VStack(spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text([accountSummary, scheduleSummary].compactMap { $0 }.joined(separator: " · "))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                if model.planRunState(planID: plan.id) == .configurationIncomplete {
-                    ActionTextButton(title: "检查配置", symbol: "exclamationmark.circle", tint: .orange) {
-                        model.readinessRequest = PlanReadinessRequest(id: plan.id)
-                    }
-                }
-            }
-            .font(.caption)
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            Divider()
+            taskListHeader
 
             List(selection: taskSelection) {
                 ForEach(statuses.taskOrder) { task in
@@ -182,23 +169,27 @@ struct PlanEditorView: View {
             .disabled(!canReorder || plan.stepOrder.last == task)
     }
 
-    private var targetAccountCount: Int {
-        model.configuration.clients.filter(\.enabled).flatMap { $0.accounts.filter(plan.includes) }.count
-    }
-
-    private var accountSummary: String {
-        targetAccountCount == 0 ? "尚未选择账号" : "\(targetAccountCount) 个账号"
-    }
-
-    private var scheduleSummary: String? {
-        if model.isPlanScheduleCurrent(plan) {
-            if plan.schedule.rules.count > 1 { return "定时 \(plan.schedule.rules.count) 个时段" }
-            return "定时：\(PlanScheduleFormatter.summary(plan.schedule))"
+    @ViewBuilder
+    private var taskListHeader: some View {
+        let scope = PlanAccountScope(plan: plan, clients: model.configuration.clients)
+        let schedule = plan.schedule.arrangementSummary(isCurrent: model.isPlanScheduleCurrent(plan),
+                                                       isInstalled: model.installedPlanIDs.contains(plan.id),
+                                                       isSynchronizing: model.isSynchronizingSchedules)
+        let summary = scope.taskListSummary(schedule: schedule)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(summary).foregroundStyle(.secondary).monospacedDigit()
+                .lineLimit(2).fixedSize(horizontal: false, vertical: true).help(summary)
+            Spacer(minLength: 0)
+            if model.planRunState(planID: plan.id) == .configurationIncomplete {
+                ActionTextButton(title: "检查配置", symbol: "exclamationmark.circle", tint: .orange) {
+                    model.readinessRequest = PlanReadinessRequest(id: plan.id)
+                }
+                .fixedSize()
+            }
         }
-        if plan.schedule.enabled || model.installedPlanIDs.contains(plan.id) {
-            return model.isSynchronizingSchedules ? "定时同步中" : "定时需检查"
-        }
-        return nil
+        .font(.caption)
+        .padding(.horizontal, 14).padding(.vertical, 6)
+        Divider()
     }
 
     private var isCurrentPlanRunning: Bool {
@@ -234,6 +225,16 @@ struct PlanEditorView: View {
             case .award: plan.award.enabled = enabled
             }
         }
+    }
+}
+
+extension PlanSchedule {
+    func arrangementSummary(isCurrent: Bool, isInstalled: Bool, isSynchronizing: Bool) -> String? {
+        if enabled && isCurrent {
+            return rules.count > 1 ? "定时 \(rules.count) 个时段" : PlanScheduleFormatter.summary(self)
+        }
+        guard enabled || isInstalled else { return nil }
+        return isSynchronizing ? "定时同步中" : "定时需检查"
     }
 }
 

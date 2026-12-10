@@ -178,7 +178,7 @@ struct DashboardPresentationTests {
         #expect(value.clientCount == 1)
     }
 
-    @Test("only verified schedules enter the upcoming list")
+    @Test("the focused schedule stays visible and the earliest verified schedule appears separately only for another plan")
     func scheduleVerification() {
         let now = Date(timeIntervalSince1970: 1_780_000_000)
         var plan = AutomationPlan(name: "方案")
@@ -200,8 +200,20 @@ struct DashboardPresentationTests {
         let early = summary(.init(name: "较早"), schedule: .scheduled(now.addingTimeInterval(100)))
         let broken = summary(.init(name: "失效"), schedule: .needsAttention)
         let value = snapshot([late, broken, early], current: late.id)
-        #expect(value.upcoming.map(\.id) == [early.id, late.id])
+        #expect(value.nextOtherSchedule?.id == early.id)
         #expect(value.attention.last?.destination == .schedule(broken.id))
+        let earliest = snapshot([late, broken, early], current: early.id)
+        #expect(earliest.nextOtherSchedule == nil)
+        #expect(earliest.focusedPlan?.schedule.overviewTitle(at: now).hasPrefix("下次定时 · ") == true)
+        let idle = summary(.init(name: "未设置"))
+        let selected = snapshot([idle, early], current: idle.id)
+        #expect(selected.focusedPlan?.schedule.overviewTitle(at: now) == "定时未设置")
+        #expect(selected.nextOtherSchedule?.id == early.id)
+        let active = snapshot([idle, broken, early], current: idle.id, active: broken.id, running: true)
+        #expect(active.focusedPlan?.schedule.overviewTitle(at: now) == "定时需检查")
+        #expect(active.attention.isEmpty)
+        #expect(active.nextOtherSchedule?.id == early.id)
+        #expect(DashboardScheduleState.synchronizing.overviewTitle(at: now) == "定时同步中")
     }
 
     private func emptyProgress() -> PlanContinuation {

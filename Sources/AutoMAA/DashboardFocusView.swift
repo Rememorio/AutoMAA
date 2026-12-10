@@ -6,6 +6,7 @@ struct DashboardFocusView: View {
     @EnvironmentObject private var model: AppModel
     let summary: DashboardPlanSummary?
     let blocker: String?
+    let date: Date
 
     var body: some View {
         if model.configuration.clients.isEmpty {
@@ -29,9 +30,15 @@ struct DashboardFocusView: View {
                     } actions: {
                         planActions(summary)
                     }
-                    Text(summary.progress.resumableRoundID == nil ? summary.scope
-                         : "\(summary.scope) · 还剩 \(summary.progress.remainingCount) 项任务")
-                        .font(.callout).foregroundStyle(.secondary)
+                    DashboardHeading {
+                        Text(summary.scope)
+                            .font(.callout).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } actions: {
+                        if summary.accountCount == 0 {
+                            DashboardScheduleButton(summary: summary, date: date)
+                        }
+                    }
                     if let blocker {
                         Text(blocker).font(.callout).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -110,12 +117,20 @@ struct DashboardFocusView: View {
 
 struct DashboardOperationView: View {
     @EnvironmentObject private var model: AppModel
-    let plan: AutomationPlan?
+    let summary: DashboardPlanSummary?
+    let date: Date
+
+    private var status: String {
+        guard let summary, let runID = model.activeRunID, !model.isCancellingRun,
+              summary.id == model.activePlanID else { return model.activeStatusMessage }
+        let entry = model.activityEntries.last { $0.runID == runID && $0.planID == summary.id }
+        return summary.accounts.statusMessage(model.activeStatusMessage, entry: entry)
+    }
 
     var body: some View {
         let maintenance = model.isMAAMaintenanceRunning
         let controls = WorkspaceRunControlState(model: model)
-        let title = maintenance ? (model.maaUpdateActivity?.component.title ?? "MAA 维护") : (plan?.displayName ?? "后台任务")
+        let title = maintenance ? (model.maaUpdateActivity?.component.title ?? "MAA 维护") : (summary?.plan.displayName ?? "后台任务")
         VStack(alignment: .leading, spacing: 7) {
             if maintenance {
                 Text(model.maaUpdateActivity?.automatic == true ? "自动维护" : "环境维护")
@@ -144,8 +159,28 @@ struct DashboardOperationView: View {
                     }
                 }
             }
-            Text(model.activeStatusMessage).font(.callout).foregroundStyle(.secondary)
-                .lineLimit(2).help(model.activeStatusMessage)
+            let message = status
+            HStack(spacing: 14) {
+                Text(message).font(.callout).foregroundStyle(.secondary)
+                    .lineLimit(2).help(message)
+                if let summary, summary.accountCount == 0, !maintenance {
+                    DashboardScheduleButton(summary: summary, date: date)
+                }
+            }
+        }
+    }
+}
+
+private struct DashboardScheduleButton: View {
+    @EnvironmentObject private var model: AppModel
+    let summary: DashboardPlanSummary
+    let date: Date
+
+    var body: some View {
+        ActionTextButton(title: summary.schedule.overviewTitle(at: date), symbol: "calendar",
+                         tint: summary.schedule == .needsAttention ? .orange : .secondary,
+                         help: "查看「\(summary.plan.displayName)」的定时设置") {
+            model.showArrangement(for: summary.id, opensAtSchedule: true)
         }
     }
 }

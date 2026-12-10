@@ -4353,6 +4353,24 @@ final class AutoMAAKitTests: XCTestCase {
         XCTAssertEqual(report.skippedSteps, 0)
     }
 
+    @MainActor
+    func testSelectedShortSelectorCannotRunAgainstALongerLoginInTheSameClient() async {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let short = AccountConfiguration(name: "甲", accountSelector: "a***")
+        let long = AccountConfiguration(name: "乙", accountSelector: "a***b")
+        let client = ClientConfiguration(name: "匹配测试", kind: .txwy, appPath: root.appending(path: "fixture.app").path,
+            address: "127.0.0.1:65495", profileName: "selector-test", bundleIdentifier: "dev.automaa.tests.match", accounts: [short, long])
+        var plan = AutomationPlan.lightRoutine
+        plan.includesAllEnabledAccounts = false
+        plan.accountIDs = [short.id]
+        let configuration = AppConfiguration(cliPath: "/usr/bin/true", clients: [client], plans: [plan])
+        let report = await WorkflowRunner(directories: .init(root: root)).run(configuration, planID: plan.id)
+        XCTAssertTrue(report.fatalError?.contains("包含") == true)
+        XCTAssertFalse(report.fatalError?.contains(short.accountSelector) == true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: AppDirectories(root: root).executionState.path))
+    }
+
     func testUnsupportedClientAccountSwitchingIsRejectedBeforeRunning() {
         let first = AccountConfiguration(name: "测试账号一", accountSelector: "first")
         let second = AccountConfiguration(name: "测试账号二", accountSelector: "second")

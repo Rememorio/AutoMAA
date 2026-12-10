@@ -7,6 +7,19 @@ import Testing
 @MainActor
 @Suite("Workspace window chrome")
 struct WorkspaceChromeTests {
+    @Test("the read-only summary hides unused schedules but preserves pending installation and removal problems")
+    func planArrangementScheduleSummary() {
+        var schedule = PlanSchedule(enabled: false, hour: 9, minute: 5)
+        #expect(schedule.arrangementSummary(isCurrent: false, isInstalled: false, isSynchronizing: false) == nil)
+        #expect(schedule.arrangementSummary(isCurrent: false, isInstalled: true, isSynchronizing: false) == "定时需检查")
+        schedule.enabled = true
+        #expect(schedule.arrangementSummary(isCurrent: false, isInstalled: false, isSynchronizing: true) == "定时同步中")
+        #expect(schedule.arrangementSummary(isCurrent: false, isInstalled: false, isSynchronizing: false) == "定时需检查")
+        #expect(schedule.arrangementSummary(isCurrent: true, isInstalled: true, isSynchronizing: false) == "每天 09:05")
+        schedule.rules.append(.init(hour: 19, minute: 10))
+        #expect(schedule.arrangementSummary(isCurrent: true, isInstalled: true, isSynchronizing: false) == "定时 2 个时段")
+    }
+
     @Test("switching from a hosted plan to clients installs the client actions without selecting an account")
     func navigationUpdatesHostedClientToolbar() async throws {
         let fixture = makeModel()
@@ -47,6 +60,14 @@ struct WorkspaceChromeTests {
         }
 
         try await waitForPage(plan.displayName, action: "plan.arrangement")
+        #expect(displays(plan.displayName, action: "plan.more"))
+        let arrangement = try #require(window.toolbar?.items.first {
+            $0.itemIdentifier.rawValue == "AutoMAA.PageAction.plan.arrangement"
+        })
+        let action = try #require(arrangement.action)
+        #expect(NSApp.sendAction(action, to: arrangement.target, from: arrangement))
+        #expect(model.arrangementRequest?.id == plan.id)
+        model.arrangementRequest = nil
         model.selection = .clients
         try await waitForPage("客户端与账号", action: "clients.edit")
         #expect(displays("客户端与账号", action: "clients.add"))

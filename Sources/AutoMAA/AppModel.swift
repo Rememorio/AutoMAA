@@ -144,10 +144,12 @@ final class AppModel: ObservableObject {
     @Published var activityFilter: ActivityFilter = .all
     @Published var activityRecordSection = ActivityRecordSection.results
     @Published var activityOnlyWarnings = false
+    @Published var activityAccountFilter: ActivityAccountID?
     @Published var activityFollowsLatest = false
     @Published var activitySelection: ActivityWorkspaceSelection? {
         didSet {
             guard oldValue != activitySelection else { return }
+            activityAccountFilter = nil
             activityFollowsLatest = activitySelection?.isLiveLog == true
             if let focus = activityLogFocus, activitySelection != .session(focus.sessionID) {
                 activityLogFocus = nil
@@ -179,6 +181,7 @@ final class AppModel: ObservableObject {
     @Published var installedPlanIDs: Set<UUID>
     @Published private(set) var fightStageMemory: FightStageMemory
     @Published private(set) var weeklyAnnihilation: WeeklyAnnihilationState
+    @Published private(set) var accountSanity: AccountSanityState
     @Published private(set) var currentDate = Date()
     @Published private(set) var executionState: ExecutionState
     @Published var lastReport: WorkflowReport?
@@ -217,6 +220,8 @@ final class AppModel: ObservableObject {
     private let executionStateStore: ExecutionStateStore
     private let fightStageMemoryStore: FightStageMemoryStore
     private let weeklyAnnihilationStore: WeeklyAnnihilationStore
+    private let accountSanityStore: AccountSanityStore
+    private var sanityReadNoticeID: UUID?
     private let launchAgentManager: LaunchAgentManager
     private let softwareUpdateService: any SoftwareUpdateServing
     private let softwareUpdateResultStore: SoftwareUpdateResultStore
@@ -278,6 +283,7 @@ final class AppModel: ObservableObject {
         executionState = ExecutionStateStore(directories: directories).loadSnapshot()
         fightStageMemoryStore = FightStageMemoryStore(directories: directories)
         weeklyAnnihilationStore = WeeklyAnnihilationStore(directories: directories)
+        accountSanityStore = AccountSanityStore(directories: directories)
         let applicationBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
             ?? "local"
         currentApplicationVersion = applicationVersion
@@ -326,6 +332,7 @@ final class AppModel: ObservableObject {
             weeklyAnnihilation = .init()
             startupMessages.append("读取每周剿灭记录失败：\(error.localizedDescription)")
         }
+        accountSanity = .init()
         startupNotice = startupMessages.isEmpty ? nil : startupMessages.joined(separator: "；")
         installedPlanIDs = launchAgentManager.installedPlanIDs
         let savedPlan = try? String(contentsOf: directories.root.appending(path: "last-plan"), encoding: .utf8)
@@ -334,6 +341,7 @@ final class AppModel: ObservableObject {
         selection = initial
         clientsSelection = ClientWorkspaceSelectionResolver.resolved(nil, clients: configuration.clients)
         reloadHistoryEntries()
+        reloadAccountSanity()
         if !ProcessLock.isHeld(at: directories.lock) {
             try? MAAConfigurationWriter(directories: directories).prepare(
                 configuration,
@@ -1735,6 +1743,7 @@ final class AppModel: ObservableObject {
     }
 
     func showAllActivity() {
+        activityAccountFilter = nil
         activityNavigationRequest = nil
         activityLogFocus = nil
         activitySearch = ""
@@ -1748,6 +1757,7 @@ final class AppModel: ObservableObject {
             showSettings(.environment)
             return
         }
+        activityAccountFilter = nil
         activityNavigationRequest = nil
         activityLogFocus = nil
         activitySearch = ""
@@ -1759,7 +1769,7 @@ final class AppModel: ObservableObject {
         selection = .activity
     }
 
-    func showActivity(runID: UUID) {
+    func showActivity(runID: UUID, accountEntryID: UUID? = nil) {
         reloadActivityHistory()
         activityNavigationRequest = nil
         guard let session = ActivityHistory.sessions(from: activityEntries).first(where: { $0.runID == runID }) else {
@@ -1771,7 +1781,9 @@ final class AppModel: ObservableObject {
             showMaintenanceHistory(sessionID: session.id)
             return
         }
-        openActivitySession(session)
+        openActivitySession(session, entryID: accountEntryID)
+        if accountEntryID != nil { activityRecordSection = .results }
+        activityAccountFilter = session.entries.first(where: { $0.id == accountEntryID })?.activityAccountID
     }
 
     func showPlanLog(for planID: UUID) {
@@ -1798,6 +1810,9 @@ final class AppModel: ObservableObject {
     private func openFullLog(_ session: ActivitySession?, entryID: UUID? = nil, sourceTask: PlanTaskRecordTarget? = nil) {
         activityRecordSection = .process
         activityOnlyWarnings = false
+        if entryID == nil || session?.entries.first(where: { $0.id == entryID })?.activityAccountID != activityAccountFilter {
+            activityAccountFilter = nil
+        }
         if let session { openActivitySession(session, entryID: entryID, sourceTask: sourceTask) }
         else { showCurrentActivity() }
     }
@@ -1903,9 +1918,26 @@ final class AppModel: ObservableObject {
     }
 
     private func reloadFightStageMemory() {
+        reloadAccountSanity()
         if let weekly = try? weeklyAnnihilationStore.load(), weekly != weeklyAnnihilation { weeklyAnnihilation = weekly }
         guard let memory = try? fightStageMemoryStore.load(), memory != fightStageMemory else { return }
         fightStageMemory = memory
+    }
+
+    private func reloadAccountSanity() {
+        do {
+            let readings = try accountSanityStore.load()
+            if readings != accountSanity { accountSanity = readings }
+            if let sanityReadNoticeID {
+                feedback.dismiss(id: sanityReadNoticeID)
+                self.sanityReadNoticeID = nil
+            }
+        } catch {
+            if accountSanity != .init() { accountSanity = .init() }
+            if sanityReadNoticeID == nil {
+                sanityReadNoticeID = feedback.post("无法读取账号理智记录，请检查数据目录中的 account-sanity.json。", tone: .error)
+            }
+        }
     }
 
     func saveFightRecoveryStage(_ stage: String, clientID: UUID, accountID: UUID) -> String? {
@@ -1985,7 +2017,8 @@ final class AppModel: ObservableObject {
         return error
     }
 
-    func saveAccountDraft(_ draft: AccountConfiguration, clientID: UUID, isNew: Bool, planIDs: Set<UUID>) -> String? {
+    func saveAccountDraft(_ draft: AccountConfiguration, clientID: UUID, isNew: Bool, planIDs: Set<UUID>,
+                          supplementarySelectors: [UUID: String] = [:]) -> String? {
         reloadActivityHistory()
         guard !isWorkflowRunning else { return "运行期间不能修改账号。" }
         var account = draft
@@ -1993,13 +2026,13 @@ final class AppModel: ObservableObject {
         guard !account.name.isEmpty else { return "请填写账号名称。" }
         var candidate = configuration
         guard let index = candidate.clients.firstIndex(where: { $0.id == clientID }) else { return "客户端已被移除。" }
-        if isNew {
-            guard !candidate.clients[index].accounts.contains(where: { $0.id == account.id }) else { return "账号已添加。" }
-            candidate.clients[index].accounts.append(account)
-        } else {
-            guard let accountIndex = candidate.clients[index].accounts.firstIndex(where: { $0.id == account.id }) else { return "账号已被移除。" }
-            candidate.clients[index].accounts[accountIndex] = account
+        let client = candidate.clients[index]
+        if client.accounts.contains(where: { $0.id == account.id }) == isNew {
+            return isNew ? "账号已添加。" : "账号已被移除。"
         }
+        let matching = AccountMatchingDraft(client: client, account: account, supplementarySelectors: supplementarySelectors)
+        if let error = matching.error { return error }
+        candidate.clients[index] = matching.client
         for planIndex in candidate.plans.indices where !candidate.plans[planIndex].includesAllEnabledAccounts {
             if planIDs.contains(candidate.plans[planIndex].id) {
                 candidate.plans[planIndex].accountIDs.insert(account.id)

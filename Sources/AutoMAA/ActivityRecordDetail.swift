@@ -68,6 +68,7 @@ enum ActivityRecordPresentation {
 }
 
 struct ActivityRecordDetail: View {
+    @EnvironmentObject private var model: AppModel
     let session: ActivitySession
     let title: String
     let section: ActivityRecordSection
@@ -80,24 +81,32 @@ struct ActivityRecordDetail: View {
     }
 
     var body: some View {
+        let progress = ActivityRunProgress(history: session, clients: model.configuration.clients)
+        let account = progress.filter(model.activityAccountFilter)
         VStack(spacing: 0) {
-            ActivityRecordHeader(session: session, title: title)
-                .padding(.horizontal, 16).padding(.vertical, 10)
+            VStack(alignment: .leading, spacing: 4) {
+                ActivityRecordHeader(session: session, title: title)
+                ActivityProgressHeader(progress: progress, sessionID: session.id)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
             Divider()
             if section == .process {
                 ActivityLogScrollView(navigation: logNavigation,
                                       followsLatest: $followsLatest, handledNavigationID: $handledNavigationID) {
-                    contents
+                    contents(account: account)
                 }
+                .id(account)
             } else {
-                ScrollView { contents }
+                ScrollView { contents(account: account) }
+                    .id(account)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var contents: some View {
-        ActivitySessionContents(session: session, section: section, highlightedEntryID: logNavigation?.entryID)
+    private func contents(account: ActivityAccountID?) -> some View {
+        ActivitySessionContents(session: session, section: section, highlightedEntryID: logNavigation?.entryID,
+                                accountFilter: account)
             .padding(.horizontal, 16)
             .padding(.top, section == .process ? 2 : 10).padding(.bottom, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -151,19 +160,27 @@ struct ActivitySessionContents: View {
     let session: ActivitySession
     var section = ActivityRecordSection.results
     var highlightedEntryID: UUID?
+    var accountFilter: ActivityAccountID?
     @State private var feedbackVisibilityID = UUID()
 
-    private var attentionEntries: [LogEntry] { session.entries.filter { $0.level == .warning || $0.level == .error } }
+    private var visibleEntries: [LogEntry] {
+        session.entries.filter {
+            (accountFilter == nil || $0.activityAccountID == accountFilter)
+                && (!model.activityOnlyWarnings || $0.level == .warning || $0.level == .error)
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if section == .results {
                 results
             } else {
-                ActivityLogRows(entries: model.activityOnlyWarnings ? attentionEntries : session.entries,
+                let entries = visibleEntries
+                ActivityLogRows(entries: entries,
                                 highlightedEntryID: highlightedEntryID, onlyWarnings: $model.activityOnlyWarnings)
-                if model.activityOnlyWarnings, attentionEntries.isEmpty {
-                    Text("这次运行没有警告或错误").font(.callout).foregroundStyle(.secondary)
+                if model.activityOnlyWarnings, entries.isEmpty {
+                    Text(accountFilter == nil ? "这次运行没有警告或错误" : "此账号没有警告或错误")
+                        .font(.callout).foregroundStyle(.secondary)
                 }
             }
         }
@@ -176,9 +193,9 @@ struct ActivitySessionContents: View {
 
     private var results: some View {
         let summary = ActivityResultSummary(session: session)
-        let accounts = summary.accountsInDisplayOrder
+        let accounts = summary.accountsInDisplayOrder.filter { accountFilter == nil || $0.id == accountFilter }
         return VStack(alignment: .leading, spacing: 18) {
-            if !summary.generalEvents.isEmpty {
+            if accountFilter == nil, !summary.generalEvents.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     if session.startBlocker != nil {
                         Text("运行前检查").font(.headline).accessibilityAddTraits(.isHeader)
@@ -195,7 +212,7 @@ struct ActivitySessionContents: View {
                 }
             }
             ForEach(accounts) { account in
-                accountResults(account, summary: summary)
+                accountResults(account, summary: summary).id(account.id)
             }
         }
     }
@@ -204,7 +221,9 @@ struct ActivitySessionContents: View {
         let name = accountName(account.lastEvent) ?? "历史账号"
         let rows = summary.rows(for: account)
         return VStack(alignment: .leading, spacing: 8) {
-            Text(name).font(.headline).accessibilityAddTraits(.isHeader)
+            if accountFilter == nil {
+                Text(name).font(.headline).accessibilityAddTraits(.isHeader)
+            }
             if rows.isEmpty {
                 Text("这个账号没有逐项任务记录").font(.callout).foregroundStyle(.secondary)
                 Text(account.lastEvent.accountResultMessage).font(.caption).foregroundStyle(.secondary)

@@ -30,10 +30,14 @@ struct EntityEditorSheet: View {
     let request: EntityEditorRequest
     @State private var client: ClientConfiguration?
     @State private var account: AccountConfiguration?
+    @State private var supplementarySelectors: [UUID: String] = [:]
     @State private var planIDs: Set<UUID> = []
     @State private var error: String?
 
     var body: some View {
+        let matching = account.flatMap { account in
+            client.map { AccountMatchingDraft(client: $0, account: account, supplementarySelectors: supplementarySelectors) }
+        }
         VStack(spacing: 0) {
             HStack {
                 Text(request.title).font(.headline)
@@ -53,8 +57,9 @@ struct EntityEditorSheet: View {
                         }
                         if request.isClient, let binding = Binding($client) {
                             ClientEditorView(client: binding)
-                        } else if let client, let binding = Binding($account) {
-                            AccountEditorView(client: client, account: binding, planIDs: $planIDs)
+                        } else if let matching, let binding = Binding($account) {
+                            AccountEditorView(matching: matching, account: binding,
+                                              supplementarySelectors: $supplementarySelectors, planIDs: $planIDs)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -76,7 +81,7 @@ struct EntityEditorSheet: View {
                     Text(request.isNew ? "添加" : "保存").frame(minWidth: 56)
                 }
                     .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(.maaAction)
-                    .disabled(model.isWorkflowRunning || client == nil || (!request.isClient && account == nil))
+                    .disabled(model.isWorkflowRunning || client == nil || (!request.isClient && account == nil) || matching?.error != nil)
             }.padding(.horizontal, 24).padding(.vertical, 16)
         }
         .frame(width: 520, height: 480)
@@ -111,7 +116,8 @@ struct EntityEditorSheet: View {
         if request.isClient {
             error = model.saveClientDraft(client, isNew: request.isNew)
         } else if let account {
-            error = model.saveAccountDraft(account, clientID: client.id, isNew: request.isNew, planIDs: planIDs)
+            error = model.saveAccountDraft(account, clientID: client.id, isNew: request.isNew, planIDs: planIDs,
+                                           supplementarySelectors: supplementarySelectors)
         } else { return }
         if error == nil { dismiss() }
     }

@@ -170,6 +170,7 @@ public final class WorkflowRunner {
     private let historyStore: HistoryStore
     private let diagnosticLogStore: DiagnosticLogStore
     private let stateStore: ExecutionStateStore
+    private let accountSanityStore: AccountSanityStore
     private let fightStageMemoryStore: FightStageMemoryStore
     private let weeklyAnnihilationStore: WeeklyAnnihilationStore
     private let now: @MainActor @Sendable () -> Date
@@ -252,6 +253,7 @@ public final class WorkflowRunner {
         historyStore = HistoryStore(directories: directories)
         diagnosticLogStore = DiagnosticLogStore(directories: directories)
         stateStore = ExecutionStateStore(directories: directories)
+        accountSanityStore = AccountSanityStore(directories: directories)
         fightStageMemoryStore = FightStageMemoryStore(directories: directories)
         weeklyAnnihilationStore = WeeklyAnnihilationStore(directories: directories)
         self.now = now
@@ -2339,6 +2341,11 @@ public final class WorkflowRunner {
         catch { throw FightPersistenceError(details: error.localizedDescription) }
     }
 
+    private func reportSanityStoreError(_ error: any Error, client: ClientConfiguration, account: AccountConfiguration) {
+        emit(.runningTask, "账号理智记录未能更新", 0, .warning, client: client, account: account,
+             details: error.localizedDescription)
+    }
+
     private func runTask(
         _ task: TaskKind,
         plan: AutomationPlan,
@@ -2379,33 +2386,52 @@ public final class WorkflowRunner {
                 try await requireConnection(client)
                 guard GameDay.contains(runDate, for: client.kind, at: now()) else { throw GameDayEnded() }
             }
+            // Invalidate before dispatch so a crash or a killed runner cannot leave an old estimate active.
+            var previousSanity: SanityReading?
+            if task == .fight || (task == .mall && plan.mall.usesCustomSettings && plan.mall.creditFight) {
+                do { previousSanity = try accountSanityStore.invalidate(client: client, account: account) }
+                catch { reportSanityStoreError(error, client: client, account: account) }
+            }
             let result: CommandResult
             if let observationRoot {
+                let startedAt = now()
                 result = await runCommand(executable: configuration.cliPath,
                     arguments: ["run", taskName] + commonArguments(client), timeout: timeout,
                     environment: ["MAA_STATE_DIR": observationRoot.path])
-            } else {
-                result = await runDiagnosticCommand(executable: configuration.cliPath,
-                    arguments: ["run", taskName] + commonArguments(client), timeout: timeout,
-                    context: "\(clientText(client)) · \(accountText(account)) · \(task.title) · 第 \(attempt) 次")
-            }
-            let evidence = if let observationRoot {
-                await Task.detached(priority: .utility) { FightCommandEvidence.read(from: observationRoot) }.value
-            } else { FightCommandEvidence() }
-            let fightResult = task == .fight
-                ? evidence.observation.result(for: result, configuredStage: plan.fight.stageStrategy == .fixed ? plan.fight.stage : nil, cancelled: Task.isCancelled)
-                : nil
-            if let currentRunID, !evidence.callbacks.isEmpty {
-                diagnosticLogStore.append(
-                    CommandResult(exitCode: result.exitCode, standardOutput: evidence.callbacks, standardError: "", timedOut: result.timedOut),
-                    command: "Fight callbacks", runID: currentRunID, sensitiveValues: currentSensitiveValues
-                )
-            }
-            if let fightResult {
+                let endedAt = now()
+                let evidence = await Task.detached(priority: .utility) { FightCommandEvidence.read(from: observationRoot) }.value
+                let fightResult = evidence.observation.result(for: result,
+                    configuredStage: plan.fight.stageStrategy == .fixed ? plan.fight.stage : nil, cancelled: Task.isCancelled)
+                if let currentRunID, !evidence.callbacks.isEmpty {
+                    diagnosticLogStore.append(
+                        CommandResult(exitCode: result.exitCode, standardOutput: evidence.callbacks, standardError: "", timedOut: result.timedOut),
+                        command: "Fight callbacks", runID: currentRunID, sensitiveValues: currentSensitiveValues
+                    )
+                }
+                var reading = evidence.observation.sanityReading
+                // Core reports local wall time to millisecond precision.
+                if let sample = reading, sample.observedAt < startedAt.addingTimeInterval(-0.001) || sample.observedAt > endedAt {
+                    reading = nil
+                }
+                let stoppedBeforeBattle = !evidence.observation.mayHaveChangedSanity &&
+                    (fightResult.reason == .stageUnavailable || (fightResult.status == .unnecessary && fightResult.reason == .navigationUnavailable))
+                if !fightResult.isResolved && !stoppedBeforeBattle {
+                    reading?.isReliable = false
+                }
+                if reading == nil, stoppedBeforeBattle {
+                    reading = previousSanity
+                }
+                if let reading {
+                    do { try accountSanityStore.record(reading, client: client, account: account) }
+                    catch { reportSanityStoreError(error, client: client, account: account) }
+                }
                 return TaskRunOutcome(succeeded: fightResult.isResolved, recoveredAfterRetry: false, notices: [],
                                       failureDetails: shortOutput(result), fightResult: fightResult,
                                       commandCancelled: result.cancelled || Task.isCancelled)
             }
+            result = await runDiagnosticCommand(executable: configuration.cliPath,
+                arguments: ["run", taskName] + commonArguments(client), timeout: timeout,
+                context: "\(clientText(client)) · \(accountText(account)) · \(task.title) · 第 \(attempt) 次")
             guard !result.cancelled, !Task.isCancelled else { throw RuntimeError.cancelled }
             let outputNotices = workflowNotices(
                 for: task,
