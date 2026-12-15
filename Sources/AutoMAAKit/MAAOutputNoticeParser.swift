@@ -1,7 +1,7 @@
 import Foundation
 
 enum MAARecruitmentNotice: Equatable, Hashable, Sendable {
-    case highRarity(level: Int, tags: [String])
+    case highRarity(level: Int, tags: [String], preservedTag: String? = nil)
     case preservedTag(tag: String, tags: [String])
     case specialTag(String)
 }
@@ -72,7 +72,9 @@ enum MAAOutputNoticeParser {
             }
 
             if result.level >= 5 {
-                append(.highRarity(level: result.level, tags: result.tags), to: &notices)
+                append(.highRarity(
+                    level: result.level, tags: result.tags, preservedTag: taskSucceeded ? preservedTag : nil
+                ), to: &notices)
             } else if let tag = preservedTag {
                 append(.preservedTag(tag: tag, tags: result.tags), to: &notices)
             }

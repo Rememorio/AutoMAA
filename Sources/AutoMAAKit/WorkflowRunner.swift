@@ -2571,9 +2571,10 @@ public final class WorkflowRunner {
         }
         return recruitment.notices.map { notice in
             switch notice {
-            case let .highRarity(level, tags):
+            case let .highRarity(level, tags, preservedTag):
+                let reason = preservedTag.map { "，同时命中保留标签「\($0)」，已跳过该槽位" } ?? ""
                 return WorkflowNotice(
-                    message: "\(accountText(account))：公招发现 \(level)★ 组合，请前往游戏确认",
+                    message: "\(accountText(account))：公招发现 \(level)★ 组合\(reason)，请前往游戏确认",
                     details: "识别标签：\(tags.joined(separator: "、"))",
                     kind: .highRarityRecruit(level: level)
                 )

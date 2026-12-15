@@ -2960,7 +2960,8 @@ final class AutoMAAKitTests: XCTestCase {
         if [[ "$1" == "run" && "${2##*-}" != "startup" ]]; then
           printf '%s\\n' \
             'Detected tags:' \
-            '1. ★★★★★★ 高级资深干员, 远程位, 输出, 生存, 狙击干员'
+            '1. ★★★★★★ 高级资深干员, 远程位, 输出, 生存, 狙击干员' \
+            '2. ★★★★★ 资深干员, 支援机械, 治疗, 输出, 近战位'
         fi
         """
         try Data(script.utf8).write(to: cli)
@@ -2981,6 +2982,8 @@ final class AutoMAAKitTests: XCTestCase {
         plan.infrast.enabled = false
         plan.mall.enabled = false
         plan.award.enabled = false
+        plan.recruit.autoConfirm5 = true
+        plan.recruit.preserveTags = ["支援机械"]
         plan.policy.hotUpdateBeforeRun = false
         plan.policy.maxRetries = 0
         let configuration = AppConfiguration(cliPath: cli.path, clients: [client], plans: [plan])
@@ -3002,7 +3005,19 @@ final class AutoMAAKitTests: XCTestCase {
 
         XCTAssertTrue(report.isSuccess, report.fatalError ?? report.attentionMessages.joined(separator: " / "))
         XCTAssertEqual(delivered, [report.notices])
-        XCTAssertEqual(report.notices.count, 1)
+        XCTAssertEqual(report.notices.map(\.kind), [.highRarityRecruit(level: 6), .highRarityRecruit(level: 5)])
+        XCTAssertEqual(report.notices.first?.message, "账号「测试账号」：公招发现 6★ 组合，请前往游戏确认")
+        let preserved = try XCTUnwrap(report.notices.last)
+        XCTAssertEqual(
+            preserved.message,
+            "账号「测试账号」：公招发现 5★ 组合，同时命中保留标签「支援机械」，已跳过该槽位，请前往游戏确认"
+        )
+        XCTAssertEqual(preserved.details, "识别标签：资深干员、支援机械、治疗、输出、近战位")
+        XCTAssertTrue(runtime.events.contains { $0.log.level == .warning && $0.log.message == preserved.message })
+        XCTAssertEqual(WorkflowNotificationComposer.notification(for: report.notices)?.title, "公开招募发现 6★ 组合")
+        let notification = WorkflowNotificationComposer.notification(for: [preserved])
+        XCTAssertEqual(notification?.title, "公开招募发现 5★ 组合")
+        XCTAssertFalse(notification?.body.contains("支援机械") == true)
         XCTAssertTrue(report.pendingNotificationNotices.isEmpty)
         XCTAssertNil(WorkflowNotificationComposer.notification(for: report))
     }
@@ -3151,6 +3166,30 @@ final class AutoMAAKitTests: XCTestCase {
                 tags: ["牽制", "エリート", "ロボット", "先鋒タイプ", "減速"]
             )]
         )
+    }
+
+    func testHighRarityPreservedTagOnlyExplainsUnresolvedResultsOfSuccessfulTasks() {
+        let output = """
+        RecruitingTips: 高级资深干员
+        RecruitResult: ★★★★★★ 高级资深干员, 输出
+        Detected tags:
+        1. ★★★★★★ 高级资深干员, 输出
+        """
+        let tags = ["高级资深干员", "输出"]
+        let preserved = ["输出"]
+        XCTAssertEqual(MAAOutputNoticeParser.recruitmentNotices(in: output, preservedTags: preserved), [
+            .highRarity(level: 6, tags: tags, preservedTag: "输出"),
+        ])
+        XCTAssertEqual(MAAOutputNoticeParser.recruitmentOutput(
+            in: output, preservedTags: preserved, taskSucceeded: false
+        ).notices, [.highRarity(level: 6, tags: tags)])
+        for action in ["Recruited", "Refreshed"] {
+            let result = MAAOutputNoticeParser.recruitmentOutput(
+                in: output + ", \(action)", preservedTags: preserved
+            )
+            XCTAssertTrue(result.notices.isEmpty)
+            XCTAssertEqual(result.handled.count, 1)
+        }
     }
 
     func testRecruitmentNoticesIgnoreConfirmedRecruitmentAndRefresh() {
