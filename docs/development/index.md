@@ -77,7 +77,9 @@ AutoMAA 提供已建模的日常任务参数；maa-cli 的 `SwitchTheme` 和 `Op
 
 `FightStageInspection` 通过隔离配置中的 `Custom` 任务复用 MaaCore 的关卡页 OCR。独立 Profile 启用 `user_resource`，生成的节点使用专属名称，重置继承的动作、分支与子任务；仅“前往上次作战”和返回终端导航可点击，开始作战和全权委托识别节点只观察。没有 `Fight` 任务，也不用 `times = 0` 模拟探测。只接受本次隔离日志中完整成功的 Custom 回调；检查失败不派发作战。
 
-选择顺序为当前/上次常规关卡、账号恢复目标、方案中的备用关卡。剿灭前保存常规目标；没有目标时可使用方案的备用关卡；已有目标的每个后续候选仅在明确未开战的选关失败后尝试一次。最近成功关卡、待恢复目标与临时改选的关卡分别保存；只有成功结算更新成功记录。待确认续跑固定使用已派发目标，不重新跟随游戏。如果玩家手动选的关卡恰好也是上次自动改选的关卡，程序无法区分两者。手动设置账号常规目标可以解除该恢复状态。
+选择顺序为当前/上次常规关卡、账号恢复目标、方案中的备用关卡。剿灭前保存常规目标。常规作战前读取本地 `StageActivityV2.json`，按服务器、关卡编号和派发时间判断活动是否已结束。过期关卡不派发，不预扣次数。已派发的关卡只有在明确选关失败且尚未开战后才允许换关。
+
+最近成功关卡、待恢复目标与临时改选的关卡分别保存，只有成功结算更新成功记录。待确认续跑固定使用已派发目标，即使关卡已过期也保留待确认状态。如果玩家手动选的关卡恰好也是上次自动改选的关卡，程序无法区分两者。手动设置账号常规目标可以解除该恢复状态。
 
 识别流程依据 [MaaCore v6.18.0 的任务资源](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.18.0/resource/tasks/tasks.json)、[Custom 接口](https://docs.maa.plus/zh-cn/protocol/integration.html)和 [maa-cli Profile 资源配置](https://github.com/MaaAssistantArknights/maa-cli/blob/v0.7.5/crates/maa-cli/src/config/asst.rs)。继承模板匹配的节点需要显式指定图片名，避免 Core 按新任务名查找不存在的图片。
 

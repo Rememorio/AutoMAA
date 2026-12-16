@@ -25,6 +25,7 @@ private struct TaskRunOutcome {
     var executedFightPhases: [FightResult] = []
     var commandCancelled = false
     var heldEarlierBatch = false
+    var expiredBeforeDispatch = false
 
     func summarizingFightPhases(_ phases: [(kind: FightKind, result: FightResult)]) -> Self {
         var outcome = self
@@ -541,7 +542,8 @@ public final class WorkflowRunner {
             emit(.cancelled, "流程已取消，未启动游戏", 1, .warning, runSummary: report.runSummary)
             return report
         }
-        let compatibilityIssue = pendingClients.isEmpty ? nil : await maaResourceCompatibilityIssue(cliPath: configuration.cliPath)
+        let locations = pendingClients.isEmpty ? nil : await maaDirectories(cliPath: configuration.cliPath)
+        let compatibilityIssue = await maaResourceCompatibilityIssue(paths: locations?.installation)
         if Task.isCancelled {
             report.cancelled = true
             report.unexecutedSteps = totalSteps
@@ -747,7 +749,7 @@ public final class WorkflowRunner {
                     do {
                         if task == .fight {
                             outcome = try await runFight(plan: plan, account: account, client: client,
-                                                        configuration: configuration, runDate: runDate, state: &state,
+                                                        configuration: configuration, runDate: runDate, cache: locations?.cache, state: &state,
                                                         memory: &fightStageMemory, weekly: &weeklyAnnihilation,
                                                         isSupplement: isResume || retryStep != nil,
                                                         includingUncertain: authorized.contains(key) || retryStep?.key == key)
@@ -822,6 +824,14 @@ public final class WorkflowRunner {
                     }
                     visitedSteps += 1
                     if let result = outcome.fightResult {
+                        if outcome.expiredBeforeDispatch, result.status == .unconfirmed {
+                            var previous = result
+                            previous.totalDrops = nil
+                            emit(.runningTask, "\(accountText(account))：本次没有重打，上次作战仍待确认",
+                                 Double(visitedSteps) / Double(totalSteps), .warning, client: client, account: account,
+                                 task: task, fightResult: previous, carriedForwardFight: true)
+                            continue taskLoop
+                        }
                         state.recordFightCheckpoint(result, for: key, at: now())
                         do { try stateStore.save(state) }
                         catch {
@@ -1218,7 +1228,7 @@ public final class WorkflowRunner {
         let timeoutMessage = "\(operation)超过 \(UpdatePolicy.durationDescription(deadline.timeout))上限（含重试）；当前安装未更改，可重新运行维护"
         guard !Task.isCancelled else { return .cancelled }
         emit(.updating, "正在准备\(component.title)更新", 0, .info)
-        guard let paths = await maaInstallationPaths(cliPath: cliPath, deadline: deadline) else {
+        guard let paths = await maaDirectories(cliPath: cliPath, deadline: deadline).installation else {
             if Task.isCancelled { return .cancelled }
             if deadline.remaining == 0 { return .failed(timeoutMessage) }
             return .failed("无法定位 MaaCore、基础资源或热更新目录；当前安装没有更改")
@@ -1423,25 +1433,26 @@ public final class WorkflowRunner {
                      recognitionData: MAAResourceVersion.read(at: recognition, repository: true))
     }
 
-    private func maaInstallationPaths(cliPath: String, deadline: UpdateDeadline? = nil) async -> MAAInstallationPaths? {
+    private func maaDirectories(cliPath: String, deadline: UpdateDeadline? = nil) async
+        -> (installation: MAAInstallationPaths?, cache: URL?) {
         async let data = maaDirectory(cliPath: cliPath, name: "data", deadline: deadline)
         async let cache = maaDirectory(cliPath: cliPath, name: "cache", deadline: deadline)
         async let library = maaDirectory(cliPath: cliPath, name: "library", deadline: deadline)
         async let resource = maaDirectory(cliPath: cliPath, name: "resource", deadline: deadline)
         async let hotUpdate = maaDirectory(cliPath: cliPath, name: "hot-update", deadline: deadline)
-        guard let data = await data,
-              let cache = await cache,
+        let cacheDirectory = await cache
+        guard let cache = cacheDirectory, let data = await data,
               let library = await library,
               let resource = await resource,
               let hotUpdate = await hotUpdate
-        else { return nil }
-        return .init(
+        else { return (nil, cacheDirectory) }
+        return (MAAInstallationPaths(
             data: data,
             cache: cache,
             library: library,
             resource: resource,
             hotUpdate: hotUpdate
-        )
+        ), cache)
     }
 
     private func maaDirectory(cliPath: String, name: String, deadline: UpdateDeadline? = nil) async -> URL? {
@@ -1870,8 +1881,8 @@ public final class WorkflowRunner {
         return true
     }
 
-    private func maaResourceCompatibilityIssue(cliPath: String) async -> MAAResourceCompatibilityIssue? {
-        guard let paths = await maaInstallationPaths(cliPath: cliPath) else { return nil }
+    private func maaResourceCompatibilityIssue(paths: MAAInstallationPaths?) async -> MAAResourceCompatibilityIssue? {
+        guard let paths else { return nil }
         return await maaResourceCompatibilityIssue(
             libraryDirectory: paths.library,
             resourceDirectory: paths.resource,
@@ -2025,12 +2036,26 @@ public final class WorkflowRunner {
         return stage
     }
 
+    private func fightStageSchedule(cache: URL?) async -> FightStageSchedule {
+        guard let cache else { return FightStageSchedule() }
+        let date = now()
+        do {
+            return try await Task.detached(priority: .utility) {
+                try FightStageSchedule.load(from: cache, at: date)
+            }.value
+        } catch {
+            emit(.runningTask, "无法读取本地活动时间表，仍由 MAA 尝试选关", 0, .warning, task: .fight)
+            return FightStageSchedule()
+        }
+    }
+
     private func runFight(
         plan: AutomationPlan,
         account: AccountConfiguration,
         client: ClientConfiguration,
         configuration: AppConfiguration,
         runDate: Date,
+        cache: URL?,
         state: inout ExecutionState,
         memory: inout FightStageMemory,
         weekly: inout WeeklyAnnihilationState,
@@ -2145,12 +2170,14 @@ public final class WorkflowRunner {
             if !isAnnihilation, progress.isRegularManuallyHandled { continue }
             let previous = isAnnihilation ? progress.annihilation : progress.regular
             if previous?.isResolved == true { continue }
+            // Account preparation and annihilation can both refresh maa-cli's local calendar.
+            let schedule = isAnnihilation ? FightStageSchedule() : await fightStageSchedule(cache: cache)
             if isAnnihilation {
                 memory.markRecoveryRequired(clientID: client.id, accountID: account.id, stage: recoveryStage)
                 do { try fightStageMemoryStore.save(memory) }
                 catch { throw FightPersistenceError(details: error.localizedDescription) }
             }
-            if !isAnnihilation, let fallback = progress.fallbackStage {
+            if !isAnnihilation, let fallback = progress.fallbackStage, !schedule.isExpired(fallback, for: client.kind, at: now()) {
                 memory.markRecoveryRequired(clientID: client.id, accountID: account.id,
                                             stage: recoveryStage, temporaryStage: fallback)
                 do { try fightStageMemoryStore.save(memory) }
@@ -2158,7 +2185,7 @@ public final class WorkflowRunner {
             }
             var outcome = try await runFightPhase(
                 isAnnihilation: isAnnihilation, plan: plan, account: account, client: client,
-                configuration: configuration, runDate: runDate, progress: &progress, state: &state, weekly: &weekly,
+                configuration: configuration, runDate: runDate, schedule: schedule, progress: &progress, state: &state, weekly: &weekly,
                 isSupplement: isSupplement, includingUncertain: includingUncertain,
                 useCurrentStage: !isAnnihilation && useCurrentStage && progress.fallbackStage == nil
             )
@@ -2171,10 +2198,17 @@ public final class WorkflowRunner {
             }
             for fallback in candidates {
                 guard let result = outcome.fightResult, FightStagePolicy.canChangeStage(after: result) else { break }
+                if schedule.isExpired(fallback, for: client.kind, at: now()) {
+                    emit(.runningTask, "\(accountText(account))：本地活动时间表显示 \(fallback) 已结束，已跳过该关卡",
+                         0, .warning, client: client, account: account, task: .fight)
+                    continue
+                }
                 emit(.runningTask, "\(accountText(account))：\(progress.fallbackStage ?? (progress.regularStage.isEmpty ? "游戏当前/上次关卡" : progress.regularStage)) 无法进入，改试 \(fallback)",
                      0, .warning, client: client, account: account, task: .fight, fightResult: result)
                 // Re-establish the same account's ready state before navigating elsewhere.
-                try await switchAccount(account, client: client, configuration: configuration, policy: plan.policy)
+                if !outcome.expiredBeforeDispatch {
+                    try await switchAccount(account, client: client, configuration: configuration, policy: plan.policy)
+                }
                 progress.fallbackStage = fallback
                 memory.markRecoveryRequired(clientID: client.id, accountID: account.id,
                                             stage: recoveryStage, temporaryStage: fallback)
@@ -2182,13 +2216,15 @@ public final class WorkflowRunner {
                 catch { throw FightPersistenceError(details: error.localizedDescription) }
                 outcome = try await runFightPhase(
                     isAnnihilation: false, plan: plan, account: account, client: client,
-                    configuration: configuration, runDate: runDate, progress: &progress, state: &state, weekly: &weekly,
+                    configuration: configuration, runDate: runDate, schedule: schedule, progress: &progress, state: &state, weekly: &weekly,
                     isSupplement: isSupplement, includingUncertain: includingUncertain
                 )
             }
             lastOutcome = outcome
             guard let result = outcome.fightResult else { return outcome.summarizingFightPhases(phases) }
-            phases.append((isAnnihilation ? .annihilation : .regular, result))
+            if !outcome.expiredBeforeDispatch || result.status != .unconfirmed {
+                phases.append((isAnnihilation ? .annihilation : .regular, result))
+            }
             if memory.recordSuccessfulFight(result, clientID: client.id, accountID: account.id) {
                 do { try fightStageMemoryStore.save(memory) }
                 catch { throw FightPersistenceError(details: error.localizedDescription) }
@@ -2218,6 +2254,7 @@ public final class WorkflowRunner {
         client: ClientConfiguration,
         configuration: AppConfiguration,
         runDate: Date,
+        schedule: FightStageSchedule,
         progress: inout FightProgress,
         state: inout ExecutionState,
         weekly: inout WeeklyAnnihilationState,
@@ -2263,6 +2300,24 @@ public final class WorkflowRunner {
         }
         phasePlan.fight.weeklyAnnihilation.enabled = false
         let dispatchedStage = useCurrentStage ? "" : stage
+        if !isAnnihilation, !dispatchedStage.isEmpty, !FightStagePolicy.isAnnihilation(stage),
+           schedule.isExpired(dispatchedStage, for: client.kind, at: dispatchDate) {
+            let message = "本地活动时间表显示 \(stage) 已结束，未开始作战"
+            emit(.runningTask, "\(accountText(account))：\(message)", 0, .warning,
+                 client: client, account: account, task: .fight)
+            // An earlier unconfirmed battle still needs a decision, even when its stage has since closed.
+            if let prior, prior.status == .unconfirmed {
+                return TaskRunOutcome(succeeded: false, recoveredAfterRetry: false, notices: [],
+                                      failureDetails: message, fightResult: prior, expiredBeforeDispatch: true)
+            }
+            var unavailable = FightResult(status: .failed, stage: stage, reason: .stageUnavailable, kind: .regular,
+                                          fallbackFrom: fallbackFrom, failurePhase: .navigation)
+            unavailable.retryBudget = budget
+            record(unavailable)
+            try persistFightState(state)
+            return TaskRunOutcome(succeeded: false, recoveredAfterRetry: false, notices: [],
+                                  failureDetails: message, fightResult: unavailable, expiredBeforeDispatch: true)
+        }
         phasePlan.fight.stageStrategy = dispatchedStage.isEmpty ? .gameCurrentOrLast : .fixed
         phasePlan.fight.stage = dispatchedStage
         try MAAConfigurationWriter(directories: directories).writeTask(

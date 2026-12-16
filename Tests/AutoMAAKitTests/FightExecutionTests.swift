@@ -458,6 +458,10 @@ private actor FightTestCommands: CommandRunning {
     func run(executable: String, arguments: [String], environment: [String: String], timeout: TimeInterval,
              observeCancellation: Bool, startupScreenshotPolicy: StartupScreenshotPolicy?,
              startupUpdateWait: StartupUpdateWait?) async throws -> CommandResult {
+        if arguments == ["dir", "cache", "--batch"] {
+            let cache = directories.root.appending(path: "maa-cache")
+            return FileManager.default.fileExists(atPath: cache.path) ? command(cache.path) : command(exit: 1)
+        }
         let isStartup = try isStartupTask(arguments: arguments, environment: environment)
         if isStartup, blockStateSave {
             try FileManager.default.removeItem(at: directories.executionState)
@@ -555,6 +559,33 @@ private final class FightFixture {
     }
 
     func cleanup() { try? FileManager.default.removeItem(at: root) }
+
+    func writeStageActivities() throws {
+        let cache = root.appending(path: "maa-cache")
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 9 * 3600)
+        formatter.dateFormat = "yyyy/MM/dd HH:mm:ss"
+        let start = formatter.string(from: now.addingTimeInterval(-3600))
+        let end = formatter.string(from: now)
+        let later = formatter.string(from: now.addingTimeInterval(3600))
+        let json = """
+        {"YoStarJP":{"sideStoryStage":{
+          "expired":{
+            "Activity":{"TimeZone":9,"UtcStartTime":"\(start)","UtcExpireTime":"\(end)"},
+            "Stages":[{"Value":"ZZ-7"},{"Value":"ZZ-8"}]
+          },
+          "open":{
+            "Activity":{"TimeZone":9,"UtcStartTime":"\(start)","UtcExpireTime":"\(later)"},
+            "Stages":[{"Value":"YY-8"}]
+          }
+        }}}
+        """
+        let file = cache.appending(path: "StageActivityV2.json")
+        try json.write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: file.path)
+    }
 
     func run(_ replies: [FightTestCommands.Reply], retry: Bool = false, reviewedFight: FightRecoveryItem? = nil, blockStateSave: Bool = false,
              blockWeeklySave: Bool = false, request: WorkflowRunRequest? = nil, includingUncertain: [FightRecoveryItem] = []) async -> (WorkflowReport, [FightTestCommands.Call]) {
@@ -1024,6 +1055,141 @@ final class FightWorkflowTests: XCTestCase {
             XCTAssertTrue(report.isSuccess)
             XCTAssertEqual(calls.count, 1)
             XCTAssertEqual(try parameters(XCTUnwrap(calls.first))["stage"] as? String, "1-7")
+        }
+    }
+
+    func testExpiredRememberedActivityGoesStraightToFallbackWithoutReplacingMemory() async throws {
+        for inspection in [FightStageInspection.annihilation, .unavailable, .unknown] {
+            let fixture = try FightFixture()
+            defer { fixture.cleanup() }
+            try fixture.writeStageActivities()
+            fixture.plan.fight.stageStrategy = .rememberedRegular
+            fixture.plan.fight.fallbackStage = "1-7"
+            fixture.inspection = inspection
+            let store = FightStageMemoryStore(directories: fixture.directories)
+            var memory = FightStageMemory()
+            memory.remember("ZZ-7", clientID: fixture.client.id, accountID: fixture.account.id)
+            try store.save(memory)
+
+            let (report, calls) = await fixture.run([.init(result: command("Fight 1-7 1 times"))])
+            XCTAssertTrue(report.isSuccess)
+            XCTAssertEqual(try calls.map { try parameters($0)["stage"] as? String }, ["1-7"])
+            XCTAssertEqual(fixture.runtime.launches, 1)
+            XCTAssertEqual(fixture.runtime.events.filter { $0.phase == .switchingAccount && $0.log.level == .success }.count, 1)
+            let progress = try XCTUnwrap(calls.first?.stateBeforeDispatch.fightProgress?[fixture.step.key])
+            XCTAssertEqual(progress.regularStage, "ZZ-7")
+            XCTAssertEqual(progress.fallbackStage, "1-7")
+            XCTAssertEqual(fixture.state.fightResults?[fixture.step.key]?.fallbackFrom, "ZZ-7")
+            let saved = try store.load()
+            XCTAssertEqual(saved.stage(clientID: fixture.client.id, accountID: fixture.account.id), "ZZ-7")
+            XCTAssertTrue(saved.requiresRecovery(clientID: fixture.client.id, accountID: fixture.account.id))
+            XCTAssertFalse(fixture.runtime.running)
+        }
+    }
+
+    func testExpiredFixedActivityWithoutUsableFallbackFailsBeforeDispatch() async throws {
+        for fallback in ["", "ZZ-8"] {
+            let fixture = try FightFixture()
+            defer { fixture.cleanup() }
+            try fixture.writeStageActivities()
+            fixture.plan.fight.stage = "ZZ-7"
+            fixture.plan.fight.fallbackStage = fallback
+            let (report, calls) = await fixture.run([])
+            XCTAssertEqual(report.failedSteps, 1)
+            XCTAssertTrue(calls.isEmpty)
+            let result = try XCTUnwrap(fixture.state.fightResults?[fixture.step.key])
+            XCTAssertEqual(result.status, .failed)
+            XCTAssertEqual(result.reason, .stageUnavailable)
+            XCTAssertEqual(result.failurePhase, .navigation)
+            XCTAssertEqual(result.times, 0)
+            XCTAssertFalse(fixture.state.isResolved(fixture.step.key))
+            XCTAssertFalse(fixture.state.needsFightConfirmation(fixture.step.key))
+        }
+    }
+
+    func testExpiredFallbackIsNotDispatchedAfterNavigationFailure() async throws {
+        let fixture = try FightFixture()
+        defer { fixture.cleanup() }
+        try fixture.writeStageActivities()
+        fixture.plan.fight.fallbackStage = "ZZ-7"
+        let (report, calls) = await fixture.run([.init(result: command(exit: 1), callbacks: navigationFailure)])
+        XCTAssertEqual(report.failedSteps, 1)
+        XCTAssertEqual(try calls.map { try parameters($0)["stage"] as? String }, ["1-7"])
+        XCTAssertFalse(fixture.state.isResolved(fixture.step.key))
+    }
+
+    func testExpiredStageCannotReplaceAnUnconfirmedBattleOnRetry() async throws {
+        let fixture = try FightFixture()
+        defer { fixture.cleanup() }
+        fixture.plan.fight.stage = "ZZ-7"
+        fixture.plan.fight.fallbackStage = "1-7"
+        let interrupted = try [chainStart, settlementCallbacks(stage: "ZZ-7", kind: .regular, times: 2), battleStart]
+            .joined(separator: "\n")
+        _ = await fixture.run([.init(result: command("Fight ZZ-7 2 times", timeout: true), callbacks: interrupted)])
+        let previous = try XCTUnwrap(fixture.state.fightProgress?[fixture.step.key])
+        XCTAssertEqual(previous.regular?.status, .unconfirmed)
+        XCTAssertEqual(previous.regular?.times, 2)
+        try fixture.writeStageActivities()
+        fixture.runtime.events.removeAll()
+        let (_, calls) = await fixture.run([], retry: true)
+        XCTAssertTrue(calls.isEmpty)
+        XCTAssertEqual(fixture.state.fightProgress?[fixture.step.key], previous)
+        XCTAssertTrue(fixture.state.needsFightConfirmation(fixture.step.key))
+        XCTAssertTrue(fixture.runtime.events.contains { $0.message.contains("ZZ-7 已结束") })
+        let event = try XCTUnwrap(fixture.runtime.events.last { $0.log.fightResult != nil })
+        XCTAssertEqual(event.log.carriedForwardFight, true)
+        XCTAssertNil(event.log.fightResult?.totalDrops)
+        XCTAssertTrue(event.log.executedFightPhases?.isEmpty ?? true)
+    }
+
+    func testExpiredStageAfterAnnihilationCanResumeWithoutRepeatingAnnihilation() async throws {
+        let fixture = try FightFixture(priority: true)
+        defer { fixture.cleanup() }
+        fixture.plan.fight.stage = "ZZ-7"
+        fixture.plan.fight.times = 3
+        try fixture.writeStageActivities()
+        let (_, calls) = await fixture.run([.init(result: command("Fight Annihilation 1 times"))])
+        XCTAssertEqual(try calls.map { try parameters($0)["stage"] as? String }, ["Annihilation"])
+        XCTAssertEqual(fixture.state.fightProgress?[fixture.step.key]?.regular?.retryBudget?.remaining, 3)
+        fixture.plan.fight.fallbackStage = "1-7"
+        let (report, resumed) = await fixture.run([.init(result: command("Fight 1-7 3 times"))])
+        XCTAssertTrue(report.isSuccess)
+        XCTAssertEqual(try resumed.map { try parameters($0)["stage"] as? String }, ["1-7"])
+        XCTAssertEqual(try parameters(XCTUnwrap(resumed.first))["times"] as? Int, 3)
+    }
+
+    func testBadOrStaleCalendarLeavesStageSelectionToMAA() async throws {
+        for corrupt in [true, false] {
+            let fixture = try FightFixture()
+            defer { fixture.cleanup() }
+            try fixture.writeStageActivities()
+            let file = fixture.root.appending(path: "maa-cache/StageActivityV2.json")
+            if corrupt {
+                try Data("invalid".utf8).write(to: file, options: .atomic)
+                try FileManager.default.setAttributes([.modificationDate: fixture.now], ofItemAtPath: file.path)
+            } else {
+                let old = fixture.now.addingTimeInterval(-31 * 86400)
+                try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: file.path)
+            }
+            fixture.plan.fight.stage = "ZZ-7"
+            fixture.plan.fight.fallbackStage = "1-7"
+            let (report, calls) = await fixture.run([.init(result: command("Fight ZZ-7 1 times"))])
+            XCTAssertTrue(report.isSuccess)
+            XCTAssertEqual(try calls.map { try parameters($0)["stage"] as? String }, ["ZZ-7"])
+        }
+    }
+
+    func testOpenAndUnlistedActivitiesStillDispatchTheRequestedStage() async throws {
+        for stage in ["YY-8", "XX-7"] {
+            let fixture = try FightFixture()
+            defer { fixture.cleanup() }
+            try fixture.writeStageActivities()
+            fixture.plan.fight.stage = stage
+            fixture.plan.fight.fallbackStage = "1-7"
+            let (report, calls) = await fixture.run([.init(result: command("Fight \(stage) 1 times"))])
+            XCTAssertTrue(report.isSuccess)
+            XCTAssertEqual(try calls.map { try parameters($0)["stage"] as? String }, [stage])
+            XCTAssertNil(fixture.state.fightResults?[fixture.step.key]?.fallbackFrom)
         }
     }
 
