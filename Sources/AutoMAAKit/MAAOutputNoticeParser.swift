@@ -65,16 +65,14 @@ enum MAAOutputNoticeParser {
         let results = summarized + detailed
         var handled: [RecruitmentResult] = []
         for result in results {
-            let preservedTag = firstMatch(in: result.tags, candidates: preservedTags)
+            let preservedTag = taskSucceeded ? firstMatch(in: result.tags, candidates: preservedTags) : nil
             if taskSucceeded, result.action != nil {
                 if result.level >= 5 || preservedTag != nil { handled.append(result) }
                 continue
             }
 
             if result.level >= 5 {
-                append(.highRarity(
-                    level: result.level, tags: result.tags, preservedTag: taskSucceeded ? preservedTag : nil
-                ), to: &notices)
+                append(.highRarity(level: result.level, tags: result.tags, preservedTag: preservedTag), to: &notices)
             } else if let tag = preservedTag {
                 append(.preservedTag(tag: tag, tags: result.tags), to: &notices)
             }

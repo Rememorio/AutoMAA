@@ -2490,8 +2490,7 @@ public final class WorkflowRunner {
             guard !result.cancelled, !Task.isCancelled else { throw RuntimeError.cancelled }
             let outputNotices = workflowNotices(
                 for: task,
-                output: result.combinedOutput,
-                taskSucceeded: result.exitCode == 0 && !result.timedOut,
+                command: result,
                 plan: plan,
                 client: client,
                 account: account
@@ -2509,7 +2508,7 @@ public final class WorkflowRunner {
                     details: notice.details
                 )
             }
-            if result.exitCode == 0, !result.timedOut {
+            if result.succeeded {
                 return TaskRunOutcome(
                     succeeded: true,
                     recoveredAfterRetry: attempt > 1,
@@ -2605,8 +2604,7 @@ public final class WorkflowRunner {
 
     private func workflowNotices(
         for task: TaskKind,
-        output: String,
-        taskSucceeded: Bool,
+        command: CommandResult,
         plan: AutomationPlan,
         client: ClientConfiguration,
         account: AccountConfiguration
@@ -2614,7 +2612,7 @@ public final class WorkflowRunner {
         guard task == .recruit else { return [] }
         let preservedTags = plan.recruit.usesCustomSettings ? plan.recruit.preserveTags : ["支援机械"]
         let recruitment = MAAOutputNoticeParser.recruitmentOutput(
-            in: output, preservedTags: preservedTags, taskSucceeded: taskSucceeded
+            in: command.combinedOutput, preservedTags: preservedTags, taskSucceeded: command.succeeded
         )
         for result in recruitment.handled {
             let message = result.action == .recruited

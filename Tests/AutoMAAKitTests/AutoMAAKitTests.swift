@@ -3244,13 +3244,46 @@ final class AutoMAAKitTests: XCTestCase {
         }
     }
 
-    func testRecruitmentNoticesKeepAttentionWhenTaskDidNotSucceed() {
-        let output = "Detected tags:\n1. ★★★★★ 资深干员, 输出, Recruited"
-        let parsed = MAAOutputNoticeParser.recruitmentOutput(
-            in: output, preservedTags: [], taskSucceeded: false
-        )
-        XCTAssertTrue(parsed.handled.isEmpty)
-        XCTAssertEqual(parsed.notices, [.highRarity(level: 5, tags: ["资深干员", "输出"])])
+    func testFailedRecruitmentKeepsHighRarityAndSpecialTipsWithoutInferringSlotActions() {
+        let detail = "RecruitResult: ★ 支援机械, 治疗"
+        let summary = "2. ★ 支援机械, 治疗"
+        for (details, slot) in [(detail, ""), ("", summary), (detail, summary),
+                                ("", "\(summary), Recruited"), ("", "\(summary), Refreshed")] {
+            let parsed = MAAOutputNoticeParser.recruitmentOutput(
+                in: """
+                RecruitingTips: 高级资深干员
+                \(details)
+                Detected tags:
+                1. ★★★★★ 资深干员, 输出, Recruited
+                \(slot)
+                """,
+                preservedTags: ["支援机械"], taskSucceeded: false
+            )
+            XCTAssertTrue(parsed.handled.isEmpty, slot)
+            XCTAssertEqual(parsed.notices, [
+                .highRarity(level: 5, tags: ["资深干员", "输出"]),
+                .specialTag("高级资深干员"),
+            ], slot)
+        }
+    }
+
+    @MainActor
+    func testFailedRecruitmentDoesNotCarrySkippedSlotWarningsIntoSuccessfulRetry() async throws {
+        for timedOut in [false, true] {
+            let commands = StubCommandRunner(taskResults: [
+                CommandResult(exitCode: timedOut ? 0 : 1, standardOutput: "RecruitResult: ★ 支援机械, 治疗",
+                              standardError: "", timedOut: timedOut),
+                CommandResult(exitCode: 0, standardOutput: "Detected tags:\n1. ★★★ 输出, 治疗, Recruited",
+                              standardError: "", timedOut: false),
+            ])
+            let (report, runtime) = try await runTaskTimeoutScenario(tasks: [.recruit], commandRunner: commands)
+            let attempts = await commands.calls(for: "run")
+            XCTAssertEqual(attempts.count, 2)
+            XCTAssertTrue(report.isSuccess)
+            XCTAssertTrue(report.notices.isEmpty)
+            XCTAssertTrue(report.pendingNotificationNotices.isEmpty)
+            XCTAssertFalse(runtime.events.contains { $0.message.contains("已跳过该槽位") })
+        }
     }
 
     func testRecruitmentSummaryReconcilesReorderedTagsAndOutputStreams() {
