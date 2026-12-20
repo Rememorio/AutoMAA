@@ -25,7 +25,7 @@ description: macOS 上的 MAA 工作流编排器。配置客户端、账号与�
     <img class="theme-shot theme-shot-dark" src="./assets/screenshots/overview-dark.webp" width="2360" height="1560" decoding="async" alt="今日总览中的多账号理智、每周剿灭、下次定时和最近运行" />
     <figcaption>
       <div class="home-preview-summary">
-        <span>AutoMAA v0.18.0 今日总览<span class="home-caption-detail"> · 查看各账号理智、每周剿灭与方案定时</span></span>
+        <span>AutoMAA v0.19.0 今日总览<span class="home-caption-detail"> · 查看各账号理智、每周剿灭与方案定时</span></span>
         <a href="./guide/getting-started#认识主窗口">认识主窗口<span aria-hidden="true"> →</span></a>
       </div>
     </figcaption>

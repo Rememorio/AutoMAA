@@ -39,7 +39,7 @@ AutoMAA 是原生 macOS 的 [MAA](https://github.com/MaaAssistantArknights/MaaAs
 ## 开始使用
 
 1. 按[安装指南](https://rememorio.github.io/AutoMAA/guide/installation)准备 MAA 与游戏连接环境，从 [Releases](https://github.com/Rememorio/AutoMAA/releases/latest) 下载 DMG，将 AutoMAA 拖入“应用程序”。
-2. 在“设置 → MAA 环境”检测环境，再到“客户端与账号”添加执行对象。
+2. 在“设置 → MAA 环境”检测环境，在“客户端与账号”中自动发现或手动选择 PlayCover 游戏应用，检查配置后添加账号。
 3. 选择“轻量日常”或“完整日常”模板，确认执行对象、任务和参数。回到总览处理运行检查，再手动跑通一次。
 4. 在“运行记录”确认结果，稳定后按需启用方案定时。
 
