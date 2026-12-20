@@ -61,8 +61,11 @@ public enum ClientKind: String, Codable, CaseIterable, Identifiable, Sendable {
     public var defaultBundleIdentifier: String {
         switch self {
         case .official: "com.hypergryph.arknights"
-        case .bilibili, .txwy, .yoStarEN, .yoStarKR: ""
+        case .bilibili: ""
+        case .txwy: "tw.txwy.ios.arknights"
+        case .yoStarEN: "com.YoStarEN.Arknights"
         case .yoStarJP: "com.YoStarJP.Arknights"
+        case .yoStarKR: "com.YoStarKR.Arknights"
         }
     }
 

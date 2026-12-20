@@ -56,7 +56,7 @@ struct EntityEditorSheet: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         if request.isClient, let binding = Binding($client) {
-                            ClientEditorView(client: binding)
+                            ClientEditorView(client: binding, isNew: request.isNew)
                         } else if let matching, let binding = Binding($account) {
                             AccountEditorView(matching: matching, account: binding,
                                               supplementarySelectors: $supplementarySelectors, planIDs: $planIDs)

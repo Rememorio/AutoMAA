@@ -20,24 +20,7 @@ public struct PortProbe: Sendable {
         guard Self.isLocalHost(address.host) else { throw RuntimeError.portProbeFailed(value) }
         do {
             guard try await connectionIsOpen(address, value: value, observeCancellation: observeCancellation) else { return .closed }
-            let owners = try await commandRunner.run(executable: "/usr/sbin/lsof",
-                arguments: ["-nP", "-a", "-iTCP:\(address.port)", "-sTCP:LISTEN", "-Fp"],
-                environment: ["LC_ALL": "C"], timeout: 3, observeCancellation: observeCancellation, startupScreenshotPolicy: nil,
-                startupUpdateWait: nil)
-            if owners.cancelled { throw RuntimeError.cancelled }
-            guard !owners.timedOut, owners.standardError.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  owners.exitCode == 0 || (owners.exitCode == 1 && owners.standardOutput.isEmpty) else {
-                throw RuntimeError.portProbeFailed(value)
-            }
-            var pids: Set<Int32> = []
-            for line in owners.standardOutput.split(whereSeparator: \.isNewline) {
-                // lsof emits descriptor records even when only the PID field is selected.
-                if line.first == "f", !pids.isEmpty { continue }
-                guard line.first == "p", let pid = Int32(line.dropFirst()), pid > 0 else {
-                    throw RuntimeError.portProbeFailed(value)
-                }
-                pids.insert(pid)
-            }
+            let pids = try await listeningProcesses(address, observeCancellation: observeCancellation)
             // The listener may exit between nc and lsof. Only a fresh refusal confirms release.
             if pids.isEmpty, try await connectionIsOpen(address, value: value, observeCancellation: observeCancellation) == false {
                 return .closed
@@ -48,6 +31,30 @@ public struct PortProbe: Sendable {
         } catch {
             throw RuntimeError.portProbeFailed(value)
         }
+    }
+
+    // Configuration checks use only the listener table and never connect to the game.
+    func listeningProcesses(_ address: PortAddress, observeCancellation: Bool = true) async throws -> Set<Int32> {
+        let value = "\(address.host):\(address.port)"
+        let owners = try await commandRunner.run(executable: "/usr/sbin/lsof",
+            arguments: ["-nP", "-a", "-iTCP:\(address.port)", "-sTCP:LISTEN", "-Fp"],
+            environment: ["LC_ALL": "C"], timeout: 3, observeCancellation: observeCancellation, startupScreenshotPolicy: nil,
+            startupUpdateWait: nil)
+        if owners.cancelled { throw RuntimeError.cancelled }
+        guard !owners.timedOut, owners.standardError.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              owners.exitCode == 0 || (owners.exitCode == 1 && owners.standardOutput.isEmpty) else {
+            throw RuntimeError.portProbeFailed(value)
+        }
+        var pids: Set<Int32> = []
+        for line in owners.standardOutput.split(whereSeparator: \.isNewline) {
+            // lsof emits descriptor records even when only the PID field is selected.
+            if line.first == "f", !pids.isEmpty { continue }
+            guard line.first == "p", let pid = Int32(line.dropFirst()), pid > 0 else {
+                throw RuntimeError.portProbeFailed(value)
+            }
+            pids.insert(pid)
+        }
+        return pids
     }
 
     private func connectionIsOpen(_ address: PortAddress, value: String, observeCancellation: Bool) async throws -> Bool {
@@ -66,7 +73,7 @@ public struct PortProbe: Sendable {
         return false
     }
 
-    private static func isLocalHost(_ host: String) -> Bool {
+    static func isLocalHost(_ host: String) -> Bool {
         if host.lowercased() == "localhost" { return true }
         var hints = addrinfo()
         hints.ai_flags = AI_NUMERICHOST
