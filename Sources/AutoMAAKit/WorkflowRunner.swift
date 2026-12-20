@@ -2505,7 +2505,8 @@ public final class WorkflowRunner {
                     client: client,
                     account: account,
                     task: task,
-                    details: notice.details
+                    details: notice.details,
+                    recruitRarity: notice.recruitRarity
                 )
             }
             if result.succeeded {
@@ -3089,6 +3090,7 @@ public final class WorkflowRunner {
         account: AccountConfiguration? = nil,
         task: TaskKind? = nil,
         details: String? = nil,
+        recruitRarity: Int? = nil,
         runSummary: WorkflowRunSummary? = nil,
         updateInformation: MAAUpdateInformation? = nil,
         fightResult: FightResult? = nil,
@@ -3112,6 +3114,7 @@ public final class WorkflowRunner {
             clientID: client?.id,
             accountID: account?.id,
             task: task,
+            recruitRarity: recruitRarity,
             runSummary: runSummary,
             updateInformation: updateInformation,
             fightResult: fightResult.map { SensitiveDataRedactor.redact($0, sensitiveValues: currentSensitiveValues) },

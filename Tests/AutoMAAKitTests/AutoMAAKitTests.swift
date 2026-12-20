@@ -3006,6 +3006,8 @@ final class AutoMAAKitTests: XCTestCase {
         XCTAssertTrue(report.isSuccess, report.fatalError ?? report.attentionMessages.joined(separator: " / "))
         XCTAssertEqual(delivered, [report.notices])
         XCTAssertEqual(report.notices.map(\.kind), [.highRarityRecruit(level: 6), .highRarityRecruit(level: 5)])
+        let entries = try HistoryStore(directories: AppDirectories(root: root)).readEntries()
+        XCTAssertEqual(entries.compactMap(\.recruitRarity), [6, 5])
         XCTAssertEqual(report.notices.first?.message, "账号「测试账号」：公招发现 6★ 组合，请前往游戏确认")
         let preserved = try XCTUnwrap(report.notices.last)
         XCTAssertEqual(

@@ -86,20 +86,56 @@ struct DashboardPlanSummary: Identifiable {
     }
 }
 
-struct DashboardTaskFailure {
-    let entryID: UUID
+struct DashboardRunHighlight {
+    enum Kind { case failure, recruitment }
+
+    let kind: Kind
+    let entryID: UUID?
     let title: String
 
-    init?(_ session: ActivitySession, clients: [ClientConfiguration]) {
-        guard let run = session.runSummary, run.failedSteps == 1,
-              run.unconfirmedSteps == 0, run.unexecutedSteps == 0,
-              [.partial, .partiallyHandled, .failed].contains(session.outcome) else { return nil }
-        // Use the final outcome for each task so a successful retry clears its earlier error.
-        let failures = ActivityAccountSummary.groups(in: session).flatMap(\.outcomes).filter {
-            $0.level == .error || $0.fightResult?.status == .failed
+    var help: String {
+        switch kind {
+        case .failure: "查看失败结果 · \(title)"
+        case .recruitment: "查看运行结果 · \(title)"
         }
-        guard failures.count == 1, let entry = failures.first, let task = entry.task,
-              let client = clients.first(where: { $0.id == entry.clientID }),
+    }
+
+    init?(_ session: ActivitySession, clients: [ClientConfiguration]) {
+        guard let run = session.runSummary, run.unconfirmedSteps == 0, run.unexecutedSteps == 0 else { return nil }
+        if run.failedSteps == 1, [.partial, .partiallyHandled, .failed].contains(session.outcome) {
+            // Use the final outcome for each task so a successful retry clears its earlier error.
+            let failures = ActivityAccountSummary.groups(in: session).flatMap(\.outcomes).filter {
+                $0.level == .error || $0.fightResult?.status == .failed
+            }
+            guard failures.count == 1, let entry = failures.first, let task = entry.task,
+                  let name = Self.accountName(for: entry, clients: clients) else { return nil }
+            kind = .failure
+            entryID = entry.id
+            title = "\(name) · \(task.title)失败"
+            return
+        }
+
+        guard let runID = session.runID, session.outcome == .completed,
+              session.entries.contains(where: { $0.recruitRarity != nil }) else { return nil }
+        let result = ActivityResultSummary(session: session)
+        guard result.exceptions.isEmpty, let first = result.notices.first, let rarity = first.recruitRarity,
+              result.notices.allSatisfy({
+                  $0.runID == runID && $0.phase == .runningTask && $0.task == .recruit && $0.level == .warning
+                      && $0.clientID != nil && $0.accountID != nil && ($0.recruitRarity == 5 || $0.recruitRarity == 6)
+              }) else { return nil }
+        kind = .recruitment
+        if result.notices.count == 1 {
+            let name = result.accounts.count > 1 ? Self.accountName(for: first, clients: clients) : nil
+            entryID = first.id
+            title = (name.map { "\($0) · " } ?? "") + "公招发现 \(rarity)★ 组合"
+        } else {
+            entryID = nil
+            title = "\(result.notices.count) 条高星公招提醒"
+        }
+    }
+
+    private static func accountName(for entry: LogEntry, clients: [ClientConfiguration]) -> String? {
+        guard let client = clients.first(where: { $0.id == entry.clientID }),
               let account = client.accounts.first(where: { $0.id == entry.accountID }),
               !client.accounts.contains(where: { $0.id != account.id && $0.displayName == account.displayName })
         else { return nil }
@@ -107,8 +143,7 @@ struct DashboardTaskFailure {
             other.id != client.id && other.accounts.contains { $0.displayName == account.displayName }
         }
         let name = ambiguous ? "\(client.displayName) · \(account.displayName)" : account.displayName
-        entryID = entry.id
-        title = "\(name) · \(task.title)失败"
+        return SensitiveDataRedactor.redact(name, sensitiveValues: clients.flatMap { $0.accounts.map(\.accountSelector) })
     }
 }
 

@@ -529,7 +529,7 @@ struct ActivityResultSummary {
                 previous.clientID == entry.clientID && previous.accountID == entry.accountID
                     && previous.task == entry.task && previous.phase == entry.phase && previous.level == entry.level
                     && previous.message == entry.message && previous.details == entry.details
-                    && previous.fightResult == entry.fightResult
+                    && previous.fightResult == entry.fightResult && previous.recruitRarity == entry.recruitRarity
             }) { return false }
             shown.append(entry)
             if let runID = session.runID, entry.runID == runID, entry.phase == .runningTask,

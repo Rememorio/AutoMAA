@@ -155,18 +155,18 @@ struct PlanAccountProgressTests {
             .init(id: "sample", runID: runID, entries: entries + [end])
         }
         let recorded = session([first, retry, failure])
-        let issue = DashboardTaskFailure(recorded, clients: [fixture])
+        let issue = DashboardRunHighlight(recorded, clients: [fixture])
         #expect(issue?.entryID == failure.id)
         #expect(issue?.title == "小号 · 基建失败")
-        #expect(DashboardTaskFailure(recorded, clients: []) == nil)
-        #expect(DashboardTaskFailure(recorded, clients: [client]) == nil)
+        #expect(DashboardRunHighlight(recorded, clients: []) == nil)
+        #expect(DashboardRunHighlight(recorded, clients: [client]) == nil)
         var other = fixture
         other.id = UUID()
         other.name = "另一个客户端"
-        #expect(DashboardTaskFailure(recorded, clients: [other, fixture])?.title == "测试 · 小号 · 基建失败")
-        #expect(DashboardTaskFailure(session([first, failure]), clients: [fixture]) == nil)
-        #expect(DashboardTaskFailure(session([first, retry]), clients: [fixture]) == nil)
+        #expect(DashboardRunHighlight(recorded, clients: [other, fixture])?.title == "测试 · 小号 · 基建失败")
+        #expect(DashboardRunHighlight(session([first, failure]), clients: [fixture]) == nil)
+        #expect(DashboardRunHighlight(session([first, retry]), clients: [fixture]) == nil)
         end.runSummary?.unconfirmedSteps = 1
-        #expect(DashboardTaskFailure(session([failure]), clients: [fixture]) == nil)
+        #expect(DashboardRunHighlight(session([failure]), clients: [fixture]) == nil)
     }
 }

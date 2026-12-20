@@ -95,7 +95,7 @@ public enum WorkflowNotificationComposer {
         for notices: [WorkflowNotice],
         suffix: String
     ) -> WorkflowSystemNotification? {
-        if let level = notices.compactMap(highRarityLevel).max() {
+        if let level = notices.compactMap(\.recruitRarity).max() {
             return WorkflowSystemNotification(
                 title: "公开招募发现 \(level)★ 组合",
                 body: "可在运行记录查看对应账号与识别标签。\(suffix)"
@@ -106,11 +106,6 @@ public enum WorkflowNotificationComposer {
             title: "公开招募需要确认",
             body: "发现 \(notices.count) 项稀有或保留标签结果，详见运行记录。\(suffix)"
         )
-    }
-
-    private static func highRarityLevel(_ notice: WorkflowNotice) -> Int? {
-        guard case let .highRarityRecruit(level) = notice.kind else { return nil }
-        return level
     }
 
     private static func issueSuffix(for report: WorkflowReport) -> String {

@@ -104,12 +104,12 @@ struct DashboardView: View {
             summaryRows(sessions) { group in
                 let session = group.latest
                 let title = ActivityRecordPresentation.title(session, plans: model.configuration.plans)
-                let failure = DashboardTaskFailure(session, clients: model.configuration.clients)
-                let help = failure.map { "查看失败结果 · \($0.title)" } ?? "查看「\(title)」的完整运行结果"
-                DashboardSummaryRow(title: title, detail: recentDetail(group, failure: failure), help: help) {
+                let highlight = DashboardRunHighlight(session, clients: model.configuration.clients)
+                let help = highlight?.help ?? "查看「\(title)」的完整运行结果"
+                DashboardSummaryRow(title: title, detail: recentDetail(group, highlight: highlight), help: help) {
                     model.activityRecordSection = .results
                     if let runID = session.runID {
-                        model.showActivity(runID: runID, accountEntryID: failure?.entryID)
+                        model.showActivity(runID: runID, accountEntryID: highlight?.entryID)
                     } else {
                         model.showAllActivity()
                         model.activitySelection = .session(session.id)
@@ -120,13 +120,21 @@ struct DashboardView: View {
     }
 
     @ViewBuilder
-    private func recentDetail(_ group: ActivityHistoryGroup, failure: DashboardTaskFailure?) -> some View {
+    private func recentDetail(_ group: ActivityHistoryGroup, highlight: DashboardRunHighlight?) -> some View {
         let session = group.latest
-        if let failure {
+        if let highlight {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                ActivityOutcomeIcon(outcome: session.outcome)
-                Text(failure.title).foregroundStyle(.primary)
+                switch highlight.kind {
+                case .failure:
+                    ActivityOutcomeIcon(outcome: session.outcome)
+                    Text(highlight.title).foregroundStyle(.primary)
+                case .recruitment:
+                    ActivityOutcomeLabel(outcome: session.outcome)
+                    Text("·").accessibilityHidden(true)
+                    Text(highlight.title).foregroundStyle(ActivityOutcome.awaitingReview.color)
+                }
                 Text("· \(session.startedAt, format: .dateTime.month().day().hour().minute())")
+                    .fixedSize()
             }
             .accessibilityElement(children: .combine)
         } else {

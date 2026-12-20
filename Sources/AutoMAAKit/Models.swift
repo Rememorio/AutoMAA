@@ -774,6 +774,8 @@ public struct LogEntry: Codable, Identifiable, Sendable, Equatable {
     public var clientID: UUID?
     public var accountID: UUID?
     public var task: TaskKind?
+    /// Only set for a high-rarity recruitment notice, never for an automatically handled slot.
+    public var recruitRarity: Int?
     public var runSummary: WorkflowRunSummary?
     public var updateInformation: MAAUpdateInformation?
     public var fightResult: FightResult?
@@ -806,6 +808,7 @@ public struct LogEntry: Codable, Identifiable, Sendable, Equatable {
         clientID: UUID? = nil,
         accountID: UUID? = nil,
         task: TaskKind? = nil,
+        recruitRarity: Int? = nil,
         runSummary: WorkflowRunSummary? = nil,
         updateInformation: MAAUpdateInformation? = nil,
         fightResult: FightResult? = nil,
@@ -827,6 +830,7 @@ public struct LogEntry: Codable, Identifiable, Sendable, Equatable {
         self.clientID = clientID
         self.accountID = accountID
         self.task = task
+        self.recruitRarity = recruitRarity
         self.runSummary = runSummary
         self.updateInformation = updateInformation
         self.fightResult = fightResult
@@ -944,6 +948,11 @@ public struct WorkflowNotice: Equatable, Sendable {
     public var message: String
     public var details: String?
     public var kind: WorkflowNoticeKind?
+
+    var recruitRarity: Int? {
+        guard case let .highRarityRecruit(level) = kind else { return nil }
+        return level
+    }
 
     public init(message: String, details: String? = nil, kind: WorkflowNoticeKind? = nil) {
         self.message = message
