@@ -641,7 +641,8 @@ public struct PlanContinuation: Equatable, Sendable {
     public var hasExpiredScope = false
     public var pendingItems: [PendingWorkflowItem] = []
     public var fightRecoveryItems: [FightRecoveryItem] = []
-    private var currentDayUnconfirmed = 0
+    public private(set) var currentDayUnconfirmed = 0
+    public private(set) var remainingAccountCount = 0
     public var remainingCount: Int { pending + currentDayUnconfirmed }
     public var resumableRoundID: UUID? { hasStarted && remainingCount > 0 ? roundID : nil }
     public var retryDecisionItems: [FightRecoveryItem] {
@@ -672,6 +673,7 @@ public struct PlanContinuation: Equatable, Sendable {
             let clientHistory = planHistory.filter { GameDay.contains($0.timestamp, for: client.kind, at: now) }
             hasStarted = hasStarted || (includesDay && round != nil)
             for account in client.accounts.filter(plan.includes) {
+                let previousCount = remainingCount
                 for task in plan.enabledTasks {
                     let step = WorkflowStep(planID: planID, clientID: client.id, accountID: account.id, task: task)
                     let key = step.key
@@ -754,6 +756,7 @@ public struct PlanContinuation: Equatable, Sendable {
                         }
                     }
                 }
+                if remainingCount > previousCount { remainingAccountCount += 1 }
             }
         }
         hasStarted = hasStarted || resolved > 0 || unconfirmed > 0

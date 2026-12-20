@@ -130,11 +130,15 @@ struct WorkspaceRunControlsTests {
         #expect(today.presentation == .hidden)
         #expect(!model.canStartSelectedPlan)
         #expect(settings.startHelp.hasPrefix("开始"))
+        #expect(settings.resumeHelp.contains("1 个账号剩余 2 项任务，其中 1 项作战待确认"))
+        #expect(settings.resumeHelp.contains("只使用现有理智"))
 
         model.selection = .overview
         let overview = WorkspaceRunControlState(model: model)
         #expect(overview.presentation == .plan)
         #expect(overview.startHelp == settings.startHelp)
+        #expect(overview.resumeHelp == settings.resumeHelp)
+        #expect(model.dashboardSnapshot(at: Date()).focusedPlan?.scope.hasSuffix("上轮剩余 2 项任务，其中 1 项作战待确认") == true)
         #expect(overview.resumeTarget == settings.resumeTarget)
         let overviewChrome = WorkspaceChromeController()
         overviewChrome.setRunControls(model: model)
@@ -153,6 +157,52 @@ struct WorkspaceRunControlsTests {
         #expect(model.executionState.currentRound(for: fixture.plan.id)?.id == newer.id)
         #expect(model.fightRecoveryDestination == nil)
         #expect(!model.isWorkflowRunning)
+    }
+
+    @Test("start explains only effective fight limits and resume counts only unfinished accounts")
+    func runHelpUsesEffectiveScope() throws {
+        let fixture = makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let model = fixture.model
+        let second = ClientConfiguration(name: "客户端乙", kind: .yoStarEN,
+            appPath: fixture.root.appending(path: "Second.app").path, address: "127.0.0.1:61395",
+            profileName: "toolbar-second", bundleIdentifier: "dev.automaa.tests.second",
+            accounts: [AccountConfiguration(name: "账号乙")])
+        model.configuration.clients.append(second)
+        var plan = fixture.plan
+        plan.award.enabled = true
+        plan.fight.times = 4
+        plan.fight.medicine = 1
+        plan.fight.stone = 0
+        model.configuration.plans[0] = plan
+        func controls() -> WorkspaceRunControlState { .init(model: model) }
+        #expect(controls().startHelp.contains("全部 2 个账号"))
+        #expect(controls().startHelp.contains("重新计算作战次数、理智药额度。"))
+        #expect(!controls().startHelp.contains("源石"))
+        #expect(!controls().canResume)
+
+        var state = ExecutionState().forGameDays(of: model.configuration.clients, at: Date())
+        state.startRound(for: plan.id, at: Date())
+        for client in model.configuration.clients {
+            for task in plan.enabledTasks where client.id == second.id || task == .fight {
+                let step = WorkflowStep(planID: plan.id, clientID: client.id, accountID: client.accounts[0].id, task: task)
+                state.completedSteps.insert(step.key)
+            }
+        }
+        try ExecutionStateStore(directories: model.directories).save(state)
+        model.reloadActivityHistory()
+        #expect(controls().resumeHelp.contains("1 个账号剩余 1 项任务"))
+        #expect(!controls().resumeHelp.contains("理智"))
+
+        plan.fight.stone = 1
+        plan.fight.medicineExpireDays = 2
+        #expect(plan.fight.newRoundGuidance.contains("源石额度"))
+        #expect(plan.fight.newRoundGuidance.contains("临期理智药"))
+        plan.fight.usesCustomSettings = false
+        #expect(plan.fight.newRoundGuidance.isEmpty)
+        plan.fight.usesCustomSettings = true
+        plan.fight.enabled = false
+        #expect(plan.fight.newRoundGuidance.isEmpty)
     }
 
     @Test("play starts immediately even when the last fight still needs a choice", arguments: [false, true])

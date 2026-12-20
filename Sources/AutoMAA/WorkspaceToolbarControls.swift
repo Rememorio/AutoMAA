@@ -45,16 +45,19 @@ struct WorkspaceRunControlState {
         }
         presentation = .plan
         canStart = model.canStartSelectedPlan
-        resumeTarget = model.resumeTarget
         let resumeTitle = "继续上次 · \(plan.displayName)"
-        if resumeTarget != nil {
-            resumeHelp = resumeTitle + "\n跳过已完成的任务，作战只使用现有理智。"
+        if canStart, let progress = model.resumeProgress(for: plan.id) {
+            resumeTarget = progress.target
+            resumeHelp = resumeTitle + "\n" + progress.continuation.resumeGuidance
         } else {
+            resumeTarget = nil
             resumeHelp = resumeTitle + (model.isFightRecoveryBusy ? "\n当前操作结束后可用。" : "\n没有可继续的任务。")
         }
-        let title = "开始 · \(plan.displayName)"
+        let title = "开始新一轮 · \(plan.displayName)"
         if canStart {
-            startHelp = title + "\n按当前方案执行所有已启用的任务。"
+            let count = PlanAccountScope(plan: plan, clients: model.configuration.clients).targets.count
+            let scope = count == 1 ? "1 个账号" : "全部 \(count) 个账号"
+            startHelp = title + "\n\(scope)将执行所有已启用的任务。" + plan.fight.newRoundGuidance
         } else if model.isMAAMaintenanceRunning {
             startHelp = title + "\nMAA 维护结束后可运行方案"
         } else if model.isWorkflowRunning || model.applicationUpdateState.blocksWorkflow {

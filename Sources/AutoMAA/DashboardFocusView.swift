@@ -70,18 +70,14 @@ struct DashboardFocusView: View {
                 model.readinessRequest = .init(id: summary.id)
             }
         case let .run(enabled, resume):
-            HStack(spacing: 12) {
-                Button {
+            HStack(spacing: 8) {
+                ActionIconButton(title: "开始新一轮", symbol: "play.fill", tint: .maaAccent, help: controls.startHelp) {
                     guard model.commandPlanID == summary.id else { return }
                     model.runSelectedPlan()
-                } label: {
-                    Label("开始", systemImage: "play.fill")
                 }
-                .buttonStyle(.borderedProminent).tint(.maaAction)
                 .disabled(!enabled)
-                .help(controls.startHelp)
                 if let target = resume {
-                    ActionTextButton(title: "继续上次", symbol: "arrow.clockwise", help: controls.resumeHelp) {
+                    ActionIconButton(title: "继续上次", symbol: "arrow.clockwise", help: controls.resumeHelp) {
                         model.resume(target)
                     }
                 }

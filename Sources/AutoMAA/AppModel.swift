@@ -788,9 +788,14 @@ final class AppModel: ObservableObject {
     }
 
     var resumeTarget: PlanResumeTarget? {
-        guard let planID = commandPlanID, canRun(planID: planID),
-              let roundID = continuation(for: planID).resumableRoundID else { return nil }
-        return PlanResumeTarget(planID: planID, roundID: roundID)
+        guard let planID = commandPlanID, canRun(planID: planID) else { return nil }
+        return resumeProgress(for: planID)?.target
+    }
+
+    func resumeProgress(for planID: UUID) -> (target: PlanResumeTarget, continuation: PlanContinuation)? {
+        let progress = continuation(for: planID)
+        guard let roundID = progress.resumableRoundID else { return nil }
+        return (PlanResumeTarget(planID: planID, roundID: roundID), progress)
     }
 
     func resume(_ target: PlanResumeTarget) {

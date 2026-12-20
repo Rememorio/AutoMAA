@@ -7,6 +7,17 @@ struct PlanResumeTarget: Equatable {
 }
 
 extension PlanContinuation {
+    var remainingSummary: String {
+        let count = "剩余 \(remainingCount) 项任务"
+        return currentDayUnconfirmed == 0 ? count : "\(count)，其中 \(currentDayUnconfirmed) 项作战待确认"
+    }
+
+    var resumeGuidance: String {
+        let scope = "\(remainingAccountCount) 个账号\(remainingSummary)。"
+        let hasFight = currentDayUnconfirmed > 0 || pendingItems.contains { $0.step.task == .fight }
+        return scope + (hasFight ? "跳过已完成的任务，作战只使用现有理智。" : "跳过已完成的任务。")
+    }
+
     var needsChoiceToContinue: Bool {
         let uncertain = retryDecisionItems
         return !uncertain.isEmpty && remainingCount == uncertain.count && !uncertain.contains(where: \.canRetrySafely)

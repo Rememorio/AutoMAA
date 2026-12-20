@@ -78,6 +78,10 @@ struct DashboardAccountBoard: View {
         .accessibilityLabel("查看账号")
     }
 
+    private var scopeHint: String {
+        "仅切换查看范围，开始新一轮仍会运行方案内的全部 \(accounts.rows.count) 个账号。"
+    }
+
     private func choice(_ row: DashboardAccountRow?) -> some View {
         let title = row.map { accountTitle($0) } ?? "全部"
         return Button {
@@ -88,7 +92,8 @@ struct DashboardAccountBoard: View {
         .buttonStyle(.plain)
         .accessibilityLabel(row.map { "查看\($0.clientName)的\(title)" } ?? "查看全部账号")
         .accessibilityAddTraits(selection == row?.id ? .isSelected : [])
-        .help(row.map { "\($0.clientName) · \(title)" } ?? "查看本方案的全部账号")
+        .help((row.map { "\($0.clientName) · \(title)" } ?? "查看全部账号") + "\n" + scopeHint)
+        .accessibilityHint(scopeHint)
     }
 
     private func accountMenu(_ rows: [DashboardAccountRow], title: String) -> some View {
@@ -113,7 +118,8 @@ struct DashboardAccountBoard: View {
             }
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .help(title)
+        .help(title + "\n" + scopeHint)
+        .accessibilityHint(scopeHint)
     }
 
     private func accountTitle(_ row: DashboardAccountRow) -> String {
@@ -149,7 +155,8 @@ struct DashboardAccountBoard: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("查看\(row.clientName) · \(title)")
+                .help("查看\(row.clientName) · \(title)\n\(scopeHint)")
+                .accessibilityHint(scopeHint)
             }
             if accounts.rows.count > 3 {
                 Text("另有 \(accounts.rows.count - 3) 个账号，可在上方切换")

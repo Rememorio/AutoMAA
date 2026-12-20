@@ -13,18 +13,32 @@ extension AutomationPlan {
     }
 }
 
-private extension FightConfiguration {
-    var taskSummary: String {
+extension FightConfiguration {
+    private var allowsStone: Bool { usesCustomSettings && (stone ?? 0) > 0 }
+    private var allowsMedicine: Bool { usesCustomSettings && (medicine ?? 0) > 0 }
+    private var allowsExpiringMedicine: Bool { usesCustomSettings && (medicineExpireDays ?? 0) > 0 }
+
+    var newRoundGuidance: String {
+        guard enabled, usesCustomSettings else { return "" }
+        var limits: [String] = []
+        if times != nil { limits.append("作战次数") }
+        if allowsMedicine { limits.append("理智药额度") }
+        if allowsStone { limits.append("源石额度") }
+        var text = limits.isEmpty ? "" : "重新计算\(limits.joined(separator: "、"))。"
+        if allowsExpiringMedicine { text += "允许使用临期理智药。" }
+        return text
+    }
+
+    fileprivate var taskSummary: String {
         var parts: [String] = []
         let limit = usesCustomSettings ? times : nil
-        let allowsStone = usesCustomSettings && (stone ?? 0) > 0
         if allowsStone { parts.append(weeklyAnnihilation.enabled ? "常规作战允许碎石" : "允许碎石") }
         if weeklyAnnihilation.enabled { parts.append("优先剿灭") }
         parts.append(regularStageSummary)
 
-        if usesCustomSettings, (medicine ?? 0) > 0 {
+        if allowsMedicine {
             parts.append("吃理智药")
-        } else if usesCustomSettings, (medicineExpireDays ?? 0) > 0 {
+        } else if allowsExpiringMedicine {
             parts.append("用临期药")
         } else if !allowsStone && limit == nil {
             parts.append("自然理智")
@@ -35,7 +49,7 @@ private extension FightConfiguration {
         return parts.joined(separator: " · ")
     }
 
-    var regularStageSummary: String {
+    private var regularStageSummary: String {
         if usesCustomSettings, stageStrategy == .fixed {
             let target = stage.trimmingCharacters(in: .whitespacesAndNewlines)
             if target.isEmpty { return "未选关卡" }

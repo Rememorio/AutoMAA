@@ -72,7 +72,7 @@ struct DashboardPlanSummary: Identifiable {
     }
     var scope: String {
         guard progress.resumableRoundID != nil, progress.remainingCount > 0 else { return accounts.overviewTitle }
-        return "\(accounts.overviewTitle) · 剩余 \(progress.remainingCount) 项任务"
+        return "\(accounts.overviewTitle) · 上轮\(progress.remainingSummary)"
     }
 
     init(plan: AutomationPlan, configuration: AppConfiguration, progress: PlanContinuation,
