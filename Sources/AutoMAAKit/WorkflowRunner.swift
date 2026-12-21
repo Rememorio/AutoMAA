@@ -26,6 +26,7 @@ private struct TaskRunOutcome {
     var commandCancelled = false
     var heldEarlierBatch = false
     var expiredBeforeDispatch = false
+    var rejectedStageBeforeStart = false
 
     func summarizingFightPhases(_ phases: [(kind: FightKind, result: FightResult)]) -> Self {
         var outcome = self
@@ -2158,7 +2159,7 @@ public final class WorkflowRunner {
         }
         var lastOutcome: TaskRunOutcome?
         var phases: [(kind: FightKind, result: FightResult)] = []
-        let recoveryStage = plan.fight.usesCustomSettings && plan.fight.stageStrategy == .fixed ? nil : progress.regularStage
+        var recoveryStage = plan.fight.usesCustomSettings && plan.fight.stageStrategy == .fixed ? nil : progress.regularStage
         if weeklyStatus == .completed {
             emit(.runningTask, "\(accountText(account))：本周剿灭奖励已满，已跳过剿灭", 0, .info,
                  client: client, account: account, task: .fight)
@@ -2191,6 +2192,19 @@ public final class WorkflowRunner {
             )
             var candidates: [String] = []
             if !isAnnihilation, progress.fallbackStage == nil, !FightStagePolicy.isAnnihilation(progress.regularStage) {
+                // Keep the original attempt in the round. Only the next recovery target changes.
+                if outcome.rejectedStageBeforeStart, recoveryStage != nil,
+                   let entry = memory.entry(clientID: client.id, accountID: account.id),
+                   let known = entry.stage, known != progress.regularStage {
+                    recoveryStage = known
+                    if entry.recoveryStage == progress.regularStage {
+                        memory.markRecoveryRequired(clientID: client.id, accountID: account.id, stage: known)
+                        do { try fightStageMemoryStore.save(memory) }
+                        catch { throw FightPersistenceError(details: error.localizedDescription) }
+                    }
+                    emit(.runningTask, "\(accountText(account))：MaaCore 不接受关卡编号 \(progress.regularStage)，保留原有常规目标 \(known)",
+                         0, .warning, client: client, account: account, task: .fight)
+                }
                 if inspect, let remembered, remembered != progress.regularStage { candidates.append(remembered) }
                 if let result = outcome.fightResult,
                    let fallback = FightStagePolicy.fallback(in: plan.fight, after: result, primaryStage: progress.regularStage),
@@ -2482,7 +2496,9 @@ public final class WorkflowRunner {
                 }
                 return TaskRunOutcome(succeeded: fightResult.isResolved, recoveredAfterRetry: false, notices: [],
                                       failureDetails: shortOutput(result), fightResult: fightResult,
-                                      commandCancelled: result.cancelled || Task.isCancelled)
+                                      commandCancelled: result.cancelled || Task.isCancelled,
+                                      rejectedStageBeforeStart: FightStagePolicy.canChangeStage(after: fightResult)
+                                        && evidence.observation.rejectedBeforeStart(plan.fight.stage))
             }
             result = await runDiagnosticCommand(executable: configuration.cliPath,
                 arguments: ["run", taskName] + commonArguments(client), timeout: timeout,

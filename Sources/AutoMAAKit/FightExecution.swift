@@ -295,6 +295,10 @@ struct FightObservation: Sendable {
     private var chainStopped = false
     private var rejectedStage: String?
 
+    func rejectedBeforeStart(_ stage: String) -> Bool {
+        !stage.isEmpty && !chainStarted && rejectedStage == stage
+    }
+
     mutating func consume(_ line: String) {
         if line.contains("[ERR]"), let marker = line.range(of: "Cannot set stage ") {
             rejectedStage = String(line[marker.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -540,8 +544,8 @@ struct FightObservation: Sendable {
             return result(.unconfirmed, unreadDrops && chainCompleted && !chainFailed && command.exitCode == 0
                           ? .dropRecognitionFailed : .interruptedBattle)
         }
-        if let configuredStage, !configuredStage.isEmpty, rejectedStage == configuredStage,
-           !chainStarted, !enteredFightLoop, !combatScreenObserved, count == 0, (summary?.times ?? 0) == 0,
+        if let configuredStage, rejectedBeforeStart(configuredStage),
+           !enteredFightLoop, !combatScreenObserved, count == 0, (summary?.times ?? 0) == 0,
            command.exitCode != 0, kind != .annihilation {
             return result(.failed, .stageUnavailable)
         }

@@ -1256,6 +1256,32 @@ final class FightWorkflowTests: XCTestCase {
         }
     }
 
+    func testRejectedRecoveryTargetCannotDisplaceKnownStageButNavigationFailureKeepsRecovery() async throws {
+        for rejected in [true, false] {
+            let fixture = try FightFixture()
+            defer { fixture.cleanup() }
+            fixture.plan.fight.stageStrategy = .rememberedRegular
+            fixture.plan.fight.fallbackStage = "1-7"
+            fixture.inspection = .regular("AP-5")
+            var memory = FightStageMemory()
+            memory.remember("AP-5", clientID: fixture.client.id, accountID: fixture.account.id)
+            memory.markRecoveryRequired(clientID: fixture.client.id, accountID: fixture.account.id,
+                                        stage: "ZZ-7", temporaryStage: "AP-5")
+            let store = FightStageMemoryStore(directories: fixture.directories)
+            try store.save(memory)
+            let (report, calls) = await fixture.run([
+                .init(result: command(exit: 1), callbacks: rejected ? "[test][ERR] Cannot set stage ZZ-7" : navigationFailure),
+                .init(result: command("Fight 1-7 1 times"))
+            ])
+            XCTAssertTrue(report.isSuccess)
+            XCTAssertEqual(try calls.map { try parameters($0)["stage"] as? String }, ["ZZ-7", "1-7"])
+            let saved = try store.load()
+            XCTAssertEqual(saved.stage(clientID: fixture.client.id, accountID: fixture.account.id), rejected ? "AP-5" : "ZZ-7")
+            XCTAssertEqual(saved.entry(clientID: fixture.client.id, accountID: fixture.account.id)?.temporaryStage, "1-7")
+            XCTAssertEqual(fixture.state.fightResults?[fixture.step.key]?.fallbackFrom, "ZZ-7")
+        }
+    }
+
     func testUnsupportedPrimaryAndFallbackStopAfterTwoAttemptsWithoutLearningEither() async throws {
         let fixture = try FightFixture()
         defer { fixture.cleanup() }
@@ -1283,6 +1309,11 @@ final class FightWorkflowTests: XCTestCase {
         defer { fixture.cleanup() }
         fixture.plan.fight.stage = "ZZ-7"
         fixture.plan.fight.fallbackStage = "1-7"
+        var memory = FightStageMemory()
+        memory.remember("AP-5", clientID: fixture.client.id, accountID: fixture.account.id)
+        memory.markRecoveryRequired(clientID: fixture.client.id, accountID: fixture.account.id, stage: "ZZ-7")
+        let store = FightStageMemoryStore(directories: fixture.directories)
+        try store.save(memory)
         let (report, calls) = await fixture.run([
             .init(result: command(exit: 1), callbacks: "[test][ERR] Cannot set stage ZZ-7"),
             .init(result: command("Fight 1-7 2 times"))
@@ -1290,6 +1321,7 @@ final class FightWorkflowTests: XCTestCase {
         XCTAssertTrue(report.isSuccess)
         XCTAssertEqual(calls.count, 2)
         XCTAssertEqual(fixture.state.fightResults?[fixture.step.key]?.fallbackFrom, "ZZ-7")
+        XCTAssertEqual(try store.load().stage(clientID: fixture.client.id, accountID: fixture.account.id), "ZZ-7")
     }
 
     func testCompletedRoutineReportsWeeklyWorkStillPendingAfterInsufficientSanity() async throws {
