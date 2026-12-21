@@ -456,8 +456,14 @@ public struct ClientConfiguration: Codable, Identifiable, Equatable, Sendable {
     public var address: String
     public var profileName: String
     public var bundleIdentifier: String
+    private var systemScreenCapture: Bool?
     public var enabled: Bool
     public var accounts: [AccountConfiguration]
+
+    public var usesSystemScreenCapture: Bool {
+        get { systemScreenCapture == true }
+        set { systemScreenCapture = newValue ? true : nil }
+    }
 
     public init(
         id: UUID = UUID(),

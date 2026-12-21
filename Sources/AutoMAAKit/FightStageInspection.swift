@@ -47,7 +47,7 @@ enum FightStageInspection: Equatable, Sendable {
         }
         // JSON avoids interpolating connection values into TOML. This profile is used only by the probe.
         let profile: [String: Any] = [
-            "connection": ["preset": "PlayCover", "address": client.address],
+            "connection": Dictionary(uniqueKeysWithValues: client.maaConnection),
             "resource": ["user_resource": true],
         ]
         let task: [String: Any] = [

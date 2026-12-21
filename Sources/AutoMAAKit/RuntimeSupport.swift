@@ -69,6 +69,40 @@ enum StartupCommandOutcome: Equatable {
     case failed
 }
 
+enum SystemCaptureFailure: Sendable {
+    case initialization, access, window
+
+    static func read(_ log: MAACoreLog) -> Self? {
+        for line in log.lines.reversed() where line.contains("[ERR]") || line.contains("[ERROR]") {
+            if let failure = Self(message: line) { return failure }
+        }
+        return nil
+    }
+
+    init?(message: String) {
+        if message.contains("CGS_REQUIRE_INIT") || message.contains("MacSCK is not built") {
+            self = .initialization
+        } else if message.contains("Cannot get shareable content:") || message.contains("Cannot start capture:") {
+            self = .access
+        } else if message.contains("No window found with bundle ID:") || message.contains("Window content is unavailable, frame status:") {
+            self = .window
+        } else {
+            return nil
+        }
+    }
+
+    var guidance: String {
+        switch self {
+        case .initialization:
+            "系统屏幕捕捉初始化失败，请使用支持命令行捕捉的 MaaCore，或在客户端的“连接详情”中关闭系统屏幕捕捉"
+        case .access:
+            "无法启动系统屏幕捕捉，请在系统设置中检查录屏权限，并保持游戏窗口可见"
+        case .window:
+            "无法捕捉游戏窗口，请检查游戏窗口的可见性、标题栏端口和客户端的 Bundle ID"
+        }
+    }
+}
+
 enum StartupFailureClassifier {
     static func isMAACoreInitializationFailure(_ output: String) -> Bool {
         containsAny(output.lowercased(), [
@@ -88,6 +122,10 @@ enum StartupFailureClassifier {
     }
 
     static func commandOutcome(result: CommandResult, output: String) -> StartupCommandOutcome {
+        if !result.succeeded, !result.cancelled,
+           let failure = SystemCaptureFailure(message: result.standardError) ?? result.captureFailure ?? SystemCaptureFailure(message: output) {
+            return .needsIntervention(.init(scope: .client, guidance: failure.guidance))
+        }
         if isMAACoreInitializationFailure(output) {
             return .coreInitializationFailed
         }

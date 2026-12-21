@@ -2936,13 +2936,15 @@ public final class WorkflowRunner {
             } else {
                 let secrets = currentSensitiveValues
                 let stoppedByTimeout = result.timedOut && !result.cancelled && result.stopReason == nil
-                let (evidence, navigationFailed, waitingForUpdate) = await Task.detached(priority: .utility) {
+                let (evidence, captureFailure, navigationFailed, waitingForUpdate) = await Task.detached(priority: .utility) {
                     let log = MAACoreLog.read(from: root)
                     return (MAACommandDiagnostics(log: log, sensitiveValues: secrets),
+                            startupScreenshotPolicy == nil ? nil : SystemCaptureFailure.read(log),
                             startupScreenshotPolicy != nil && StartupNavigationObservation.failedInSettings(log),
                             startupScreenshotPolicy != nil
                                 && StartupUpdateObservation.isWaitingForDownload(log, stoppedByTimeout: stoppedByTimeout))
                 }.value
+                result.captureFailure = captureFailure
                 result.startupNavigationFailed = navigationFailed
                 result.startupWaitingForUpdate = waitingForUpdate
                 summary = evidence.summary

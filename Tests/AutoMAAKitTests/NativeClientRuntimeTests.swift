@@ -48,6 +48,23 @@ struct NativeClientRuntimeTests {
         let stale = GameProcessIdentity(pid: instance.pid, launchedAt: Date(timeIntervalSince1970: 1))
         _ = controller.terminate(client, instance: stale, force: true)
         #expect(controller.instances(for: client) == [instance])
+
+        let duplicate = root.appending(path: "Copy.app")
+        try FileManager.default.copyItem(at: app, to: duplicate)
+        var copy = client
+        copy.appPath = duplicate.path
+        #expect(controller.instances(for: copy).isEmpty)
+        copy.usesSystemScreenCapture = true
+        let conflicts = controller.instances(for: copy)
+        try #require(conflicts.map(\.pid) == [instance.pid])
+        #expect(conflicts.first?.launchedAt == nil)
+        do {
+            let unexpected = try await controller.launch(copy)
+            _ = controller.terminate(copy, instance: unexpected, force: true)
+            Issue.record("System capture allowed another copy of the same bundle")
+        } catch RuntimeError.clientAlreadyRunning {}
+        _ = controller.terminate(copy, instance: instance, force: true)
+        #expect(controller.instances(for: client) == [instance])
         #expect(controller.terminate(client, instance: instance, force: true))
         for _ in 0..<100 {
             if controller.instances(for: client).isEmpty { break }

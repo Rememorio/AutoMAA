@@ -1,5 +1,13 @@
 import Foundation
 
+extension ClientConfiguration {
+    var maaConnection: [(String, String)] {
+        var fields = [("preset", "PlayCover"), ("address", address)]
+        if usesSystemScreenCapture { fields.append(("config", "MacSCK")) }
+        return fields
+    }
+}
+
 public enum MAAConfigurationWriterError: LocalizedError, Equatable {
     case invalidConfiguration(String)
 
@@ -86,12 +94,8 @@ public struct MAAConfigurationWriter: Sendable {
     }
 
     private func writeProfile(for client: ClientConfiguration) throws {
-        let lines = [
-            "[connection]",
-            "preset = \"PlayCover\"",
-            "address = \"\(escaped(client.address))\"",
-            "",
-        ]
+        let fields = client.maaConnection.map { key, value in "\(key) = \"\(escaped(value))\"" }
+        let lines = ["[connection]"] + fields + [""]
         let url = directories.maaConfig
             .appending(path: "profiles")
             .appending(path: "\(safeName(client.profileName)).toml")

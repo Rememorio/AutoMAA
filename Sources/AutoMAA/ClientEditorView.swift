@@ -51,6 +51,16 @@ struct ClientEditorView: View {
                         TextField("连接地址", text: $client.address).accessibilityLabel("MaaTools 地址")
                             .frame(maxWidth: FormWidth.shortText)
                     }
+                    EditorFieldRow(title: "截图方式") {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Toggle("使用系统屏幕捕捉", isOn: $client.usesSystemScreenCapture)
+                            Text(client.usesSystemScreenCapture
+                                ? "需要支持命令行捕捉的 MaaCore 和录屏权限。请保持游戏窗口可见。"
+                                : "默认由 MaaTools 截图。macOS 27.3 上若无法识别画面，可尝试系统屏幕捕捉。")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                     EditorFieldRow(title: "Bundle ID") {
                         TextField("选择应用后自动读取", text: $client.bundleIdentifier).accessibilityLabel("Bundle ID")
                     }

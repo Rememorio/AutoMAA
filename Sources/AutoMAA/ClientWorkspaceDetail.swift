@@ -150,6 +150,7 @@ struct ClientWorkspaceDetail: View {
             VStack(spacing: 0) {
                 if !client.appPath.isEmpty { connectionValue("应用路径", client.appPath) }
                 connectionValue("连接地址", client.address)
+                connectionValue("截图方式", client.usesSystemScreenCapture ? "系统屏幕捕捉" : "maa-cli 默认")
                 connectionValue("MAA Profile", client.profileName)
                 connectionValue("Bundle ID", client.bundleIdentifier.isEmpty ? "尚未设置" : client.bundleIdentifier)
             }

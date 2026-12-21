@@ -163,10 +163,15 @@ protocol GameProcessControlling {
 public struct GameProcessController {
     public init() {}
 
-    public func isRunning(_ client: ClientConfiguration) -> Bool { !applications(for: client).isEmpty }
+    public func isRunning(_ client: ClientConfiguration) -> Bool { !instances(for: client).isEmpty }
 
     func instances(for client: ClientConfiguration) -> [GameProcessIdentity] {
-        applications(for: client).map(Self.identity)
+        applications(for: client).compactMap { application in
+            if matchesPath(application, for: client) { return Self.identity(application) }
+            // MacSCK selects by bundle ID and window title. Other copies block capture but cannot be owned.
+            guard client.usesSystemScreenCapture else { return nil }
+            return GameProcessIdentity(pid: application.processIdentifier, launchedAt: nil)
+        }
     }
 
     func launch(_ client: ClientConfiguration) async throws -> GameProcessIdentity {
@@ -177,7 +182,7 @@ public struct GameProcessController {
         // Once submitted, finish identifying the instance even on cancellation so the runner can close it.
         return try await Task { @MainActor in
             try await Self.confirmLaunch(application, for: client, until: min(deadline, .now.advanced(by: .seconds(3)))) {
-                applications(for: client)
+                applications(for: client).filter { client.usesSystemScreenCapture || matchesPath($0, for: client) }
             }
         }.value
     }
@@ -223,15 +228,19 @@ public struct GameProcessController {
     }
 
     func terminate(_ client: ClientConfiguration, instance: GameProcessIdentity, force: Bool) -> Bool {
-        guard let application = applications(for: client).first(where: { Self.identity($0) == instance }) else { return true }
+        guard instance.launchedAt != nil, let application = applications(for: client).first(where: {
+            Self.identity($0) == instance && matchesPath($0, for: client)
+        }) else { return true }
         return force ? application.forceTerminate() : application.terminate()
     }
 
     private func applications(for client: ClientConfiguration) -> [NSRunningApplication] {
-        NSRunningApplication.runningApplications(withBundleIdentifier: client.bundleIdentifier).filter { application in
-            guard !application.isTerminated, let bundleURL = application.bundleURL else { return false }
-            return Self.matchesApplication(client, bundleURL: bundleURL, executableURL: application.executableURL)
-        }
+        NSRunningApplication.runningApplications(withBundleIdentifier: client.bundleIdentifier).filter { !$0.isTerminated }
+    }
+
+    private func matchesPath(_ application: NSRunningApplication, for client: ClientConfiguration) -> Bool {
+        guard let bundleURL = application.bundleURL else { return false }
+        return Self.matchesApplication(client, bundleURL: bundleURL, executableURL: application.executableURL)
     }
 
     private static func identity(_ application: NSRunningApplication) -> GameProcessIdentity {

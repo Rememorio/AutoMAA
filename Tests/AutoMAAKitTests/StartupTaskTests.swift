@@ -4,6 +4,68 @@ import Testing
 
 @Suite("Startup task ownership")
 struct StartupTaskTests {
+    @Test("client capture choice survives saving and applies to both types of profile")
+    func captureChoice() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "automaa-capture-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directories = AppDirectories(root: root)
+        let store = ConfigurationStore(directories: directories)
+        let client = ClientConfiguration(name: "测试客户端", kind: .official, appPath: root.appending(path: "Test.app").path,
+            address: "127.0.0.1:61389", profileName: "capture", bundleIdentifier: "dev.automaa.tests.capture",
+            accounts: [AccountConfiguration(name: "测试账号")])
+        var configuration = AppConfiguration(cliPath: "/usr/bin/true", clients: [client], plans: [.completeRoutine])
+        for enabled in [false, true, false] {
+            configuration.clients[0].usesSystemScreenCapture = enabled
+            try store.save(configuration)
+            let saved = try store.load()
+            let restored = try #require(saved.clients.first)
+            #expect(restored.usesSystemScreenCapture == enabled)
+            try MAAConfigurationWriter(directories: directories).prepare(saved)
+            let profile = try String(contentsOf: directories.maaConfig.appending(path: "profiles/capture.toml"), encoding: .utf8)
+            #expect(profile.contains("preset = \"PlayCover\""))
+            #expect(profile.contains("address = \"\(client.address)\""))
+            #expect(profile.contains("config = \"MacSCK\"") == enabled)
+            if !enabled { #expect(!profile.contains("config =")) }
+            try FightStageInspection.prepare(at: root, client: restored)
+            let data = try Data(contentsOf: root.appending(path: "profiles/\(FightStageInspection.taskName).json"))
+            let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let connection = try #require(json["connection"] as? [String: String])
+            #expect(connection["config"] == (enabled ? "MacSCK" : nil))
+            #expect(connection["preset"] == "PlayCover")
+            #expect(connection["address"] == client.address)
+        }
+    }
+
+    @Test("a system capture assertion stops retrying the client before any account action")
+    func systemCaptureFailure() throws {
+        let error = "Assertion failed: (did_initialize), function CGS_REQUIRE_INIT, file CGInitialization.c, line 44."
+        let result = CommandResult(exitCode: 1, standardOutput: "", standardError: error, timedOut: false, cancelled: false)
+        guard case let .needsIntervention(diagnosis) = StartupFailureClassifier.commandOutcome(result: result, output: error) else {
+            Issue.record("Expected a client-level capture diagnosis")
+            return
+        }
+        #expect(diagnosis.scope == .client)
+        #expect(diagnosis.guidance.contains("系统屏幕捕捉"))
+    }
+
+    @Test("system capture errors in Core diagnostics distinguish authorization and window selection",
+          arguments: ["Cannot get shareable content:", "No window found with bundle ID:", "MacSCK is not built"])
+    func captureDiagnostics(issue: String) {
+        var result = CommandResult(exitCode: 1, standardOutput: "", standardError: "", timedOut: false)
+        let log = MAACoreLog(lines: ["[ERR] unrelated", "[ERR] \(issue)", "[ERR] connection failed"])
+        result.diagnosticDetails = MAACommandDiagnostics(log: log, sensitiveValues: []).summary
+        #expect(result.diagnosticDetails?.contains(issue) == false)
+        result.captureFailure = SystemCaptureFailure.read(log)
+        #expect(SystemCaptureFailure.read(.init(lines: ["[TRC] \(issue)"])) == nil)
+        guard case let .needsIntervention(diagnosis) = StartupFailureClassifier.commandOutcome(result: result, output: "ScreencapFailed") else {
+            Issue.record("A system capture failure should not restart the game")
+            return
+        }
+        #expect(diagnosis.scope == .client)
+        let hint = issue.contains("content") ? "录屏" : issue.contains("window") ? "窗口" : "MaaCore"
+        #expect(diagnosis.guidance.contains(hint))
+    }
+
     @Test("account preparation selects the server without enabling Core lifecycle operations",
           arguments: ClientKind.allCases)
     func parameters(kind: ClientKind) throws {

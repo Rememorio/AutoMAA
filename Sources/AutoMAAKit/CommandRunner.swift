@@ -13,6 +13,7 @@ public struct CommandResult: Sendable {
     public let cancelled: Bool
     public let stopReason: CommandStopReason?
     var diagnosticDetails: String?
+    var captureFailure: SystemCaptureFailure?
     var startupNavigationFailed = false
     var startupWaitingForUpdate = false
     var startupUpdateWaitExtended = false
