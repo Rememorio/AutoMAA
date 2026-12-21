@@ -88,7 +88,7 @@ struct ActivityWorkspaceTests {
         withExtendedLifetime(lock) {}
     }
 
-    @Test("live and historical logs keep the reader's place until follow is explicitly enabled", arguments: [false, true])
+    @Test("live and historical logs keep the reader's place until follow is explicitly enabled", .serialized, arguments: [false, true])
     @MainActor
     func logViewportFollowsLatest(live: Bool) async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
