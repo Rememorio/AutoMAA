@@ -141,6 +141,18 @@ struct GameProcessIdentity: Equatable, Sendable {
 }
 
 @MainActor
+protocol LaunchApplication: AnyObject, Equatable {
+    var isTerminated: Bool { get }
+    var processIdentifier: Int32 { get }
+    var launchDate: Date? { get }
+    var bundleIdentifier: String? { get }
+    var bundleURL: URL? { get }
+    var executableURL: URL? { get }
+}
+
+extension NSRunningApplication: LaunchApplication {}
+
+@MainActor
 protocol GameProcessControlling {
     func instances(for client: ClientConfiguration) -> [GameProcessIdentity]
     func launch(_ client: ClientConfiguration) async throws -> GameProcessIdentity
@@ -160,12 +172,54 @@ public struct GameProcessController {
     func launch(_ client: ClientConfiguration) async throws -> GameProcessIdentity {
         guard !Task.isCancelled else { throw RuntimeError.cancelled }
         guard instances(for: client).isEmpty else { throw RuntimeError.clientAlreadyRunning(client.displayName) }
-        let request = GameLaunchRequest(client: client)
-        let instance = try await request.start()
-        guard instance.launchedAt != nil, instances(for: client) == [instance] else {
-            throw RuntimeError.launchUnconfirmed(client.displayName)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(20))
+        let application = try await GameLaunchRequest(client: client).start(until: deadline)
+        // Once submitted, finish identifying the instance even on cancellation so the runner can close it.
+        return try await Task { @MainActor in
+            try await Self.confirmLaunch(application, for: client, until: min(deadline, .now.advanced(by: .seconds(3)))) {
+                applications(for: client)
+            }
+        }.value
+    }
+
+    static func confirmLaunch<Application: LaunchApplication>(
+        _ application: Application, for client: ClientConfiguration, until deadline: ContinuousClock.Instant,
+        candidates: () -> [Application]
+    ) async throws -> GameProcessIdentity {
+        let failure = RuntimeError.launchUnconfirmed(client.displayName)
+        var pid: Int32?
+        var launchedAt: Date?
+        while ContinuousClock.now < deadline {
+            let listed = candidates()
+            // NSRunningApplication equality identifies an application instance even if a PID is reused.
+            guard listed.count <= 1, listed.allSatisfy({ $0 == application }) else { throw failure }
+            var ready = !listed.isEmpty
+            for app in [application] + listed {
+                guard !app.isTerminated else { throw failure }
+                let processID = app.processIdentifier
+                if processID > 0 {
+                    guard pid == nil || pid == processID else { throw failure }
+                    pid = processID
+                } else { ready = false }
+                if let date = app.launchDate {
+                    guard launchedAt == nil || launchedAt == date else { throw failure }
+                    launchedAt = date
+                } else { ready = false }
+                if let identifier = app.bundleIdentifier {
+                    guard identifier == client.bundleIdentifier else { throw failure }
+                } else { ready = false }
+                if let url = app.bundleURL {
+                    let executable = app.executableURL
+                    if !matchesApplication(client, bundleURL: url, executableURL: executable) {
+                        guard executable == nil else { throw failure }
+                        ready = false
+                    }
+                } else { ready = false }
+            }
+            if ready, let pid, let launchedAt { return .init(pid: pid, launchedAt: launchedAt) }
+            try await Task.sleep(until: min(deadline, .now.advanced(by: .milliseconds(100))))
         }
-        return instance
+        throw failure
     }
 
     func terminate(_ client: ClientConfiguration, instance: GameProcessIdentity, force: Bool) -> Bool {
@@ -180,7 +234,7 @@ public struct GameProcessController {
         }
     }
 
-    fileprivate static func identity(_ application: NSRunningApplication) -> GameProcessIdentity {
+    private static func identity(_ application: NSRunningApplication) -> GameProcessIdentity {
         .init(pid: application.processIdentifier, launchedAt: application.launchDate)
     }
 
@@ -199,16 +253,16 @@ extension GameProcessController: GameProcessControlling {}
 @MainActor
 private final class GameLaunchRequest {
     let client: ClientConfiguration
-    var continuation: CheckedContinuation<GameProcessIdentity, any Error>?
+    var continuation: CheckedContinuation<NSRunningApplication, any Error>?
     var timer: Task<Void, Never>?
 
     init(client: ClientConfiguration) { self.client = client }
 
-    func start() async throws -> GameProcessIdentity {
+    func start(until deadline: ContinuousClock.Instant) async throws -> NSRunningApplication {
         try await withCheckedThrowingContinuation { continuation in
             self.continuation = continuation
             timer = Task { @MainActor in
-                do { try await Task.sleep(for: .seconds(20)) } catch { return }
+                do { try await Task.sleep(until: deadline) } catch { return }
                 finish(.failure(RuntimeError.launchUnconfirmed(client.displayName)))
             }
             let options = NSWorkspace.OpenConfiguration()
@@ -220,13 +274,13 @@ private final class GameLaunchRequest {
                         self.finish(.failure(RuntimeError.launchFailed(error?.localizedDescription ?? "系统未返回启动结果")))
                         return
                     }
-                    self.finish(.success(GameProcessController.identity(application)))
+                    self.finish(.success(application))
                 }
             }
         }
     }
 
-    private func finish(_ result: Result<GameProcessIdentity, any Error>) {
+    private func finish(_ result: Result<NSRunningApplication, any Error>) {
         guard let continuation else { return }
         self.continuation = nil
         timer?.cancel()

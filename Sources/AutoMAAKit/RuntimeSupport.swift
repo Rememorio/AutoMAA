@@ -31,13 +31,13 @@ public enum RuntimeError: LocalizedError {
         case let .portOccupiedByClient(address, client):
             "客户端「\(client)」仍在运行并占用 MaaTools 端口 \(address)。为避免连接错误客户端，请关闭该客户端及其他 MAA 后重新运行"
         case let .clientAlreadyRunning(client):
-            "客户端「\(client)」已在本轮运行前打开，AutoMAA 不会接管或关闭它。请先结束其他 MAA 任务并手动关闭该客户端，再运行方案"
+            "本次运行开始前客户端「\(client)」已打开，可能是上次启动后未退出。请先结束其他 MAA 任务并手动关闭该客户端，再运行方案"
         case let .clientOwnershipLost(client):
             "无法确认客户端「\(client)」及其 MaaTools 端口仍属于本轮启动的实例，流程已停止；请手动检查客户端和其他 MAA"
         case let .portProbeFailed(address):
             "无法确认 MaaTools 端口 \(address) 的状态，流程已停止；请检查连接地址和本机检测权限后重试"
         case let .launchUnconfirmed(client):
-            "未能确认客户端「\(client)」的启动实例，流程已停止；若客户端稍后打开，请手动关闭后重试"
+            "未能确认客户端「\(client)」的启动实例，流程已停止。系统可能已经打开游戏，请检查并手动关闭后重试"
         case let .appNotFound(path): "找不到游戏：\(path)"
         case let .bundleIdentifierMissing(client): "客户端「\(client)」缺少 Bundle Identifier"
         case let .launchFailed(message): "游戏启动失败：\(message)"

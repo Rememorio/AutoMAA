@@ -237,6 +237,23 @@ struct ClientOwnershipTests {
         #expect(fixture.runtime.running.isEmpty)
         #expect(await fixture.commands.gameCommands.filter { $0 == "closedown" }.count == 2)
     }
+
+    @Test("cancelling an unconfirmed launch does not claim that the client closed")
+    @MainActor
+    func cancelledUnconfirmedLaunch() async throws {
+        let fixture = try OwnershipFixture()
+        defer { fixture.remove() }
+        fixture.runtime.cancelLaunch = true
+        fixture.runtime.unconfirmedLaunch = true
+        let report = await fixture.run()
+        #expect(report.cancelled)
+        #expect(report.fatalError == RuntimeError.launchUnconfirmed(fixture.configuration.clients[0].displayName).localizedDescription)
+        #expect(fixture.runtime.events.last?.phase == .failed)
+        #expect(!fixture.runtime.events.contains { $0.phase == .cancelled })
+        #expect(fixture.runtime.launches == 1)
+        #expect(fixture.runtime.terminations == 0)
+        #expect(await fixture.commands.gameCommands.isEmpty)
+    }
 }
 
 @MainActor
@@ -296,6 +313,7 @@ private final class OwnershipRuntime: PortProbing, GameProcessControlling {
     var inspectionFails = false
     var cancelInspection = false
     var cancelLaunch = false
+    var unconfirmedLaunch = false
     var replaceAfterShutdown = false
     var replaceProcessAfterShutdown = false
     var shutdownProbe: PortProbe?
@@ -317,6 +335,7 @@ private final class OwnershipRuntime: PortProbing, GameProcessControlling {
         running.insert(client.id)
         portOpen = true
         if cancelLaunch { withUnsafeCurrentTask { $0?.cancel() } }
+        if unconfirmedLaunch { throw RuntimeError.launchUnconfirmed(client.displayName) }
         return instance
     }
     func isOpen(_ value: String, observeCancellation: Bool) async -> Bool { portOpen }

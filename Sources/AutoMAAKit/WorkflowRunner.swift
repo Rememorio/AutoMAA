@@ -2859,6 +2859,7 @@ public final class WorkflowRunner {
     }
 
     private func isCancellation(_ error: Error) -> Bool {
+        if case RuntimeError.launchUnconfirmed = error { return false }
         if case RuntimeError.cancelled = error { return true }
         return Task.isCancelled
     }
