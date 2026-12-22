@@ -2,7 +2,7 @@
 
 本页适用于 [AutoMAA v0.19.0](https://github.com/Rememorio/AutoMAA/releases/tag/v0.19.0)。准备好运行环境并安装后，按[首次配置](./getting-started)跑通第一个方案。
 
-[v0.20.0-beta.1 预发布版](https://github.com/Rememorio/AutoMAA/releases/tag/v0.20.0-beta.1) 增加可选的系统屏幕捕捉。若使用 macOS 27.3，请先阅读[截图兼容性说明](../troubleshooting/common#游戏有画面但无法识别)。只安装预发布版不会更新 MaaCore。
+[v0.20.0-beta.2 预发布版](https://github.com/Rememorio/AutoMAA/releases/tag/v0.20.0-beta.2) 改进了[自动选关时的编号识别](../tasks/fight#账号常规目标)，并保留可选的系统屏幕捕捉。若使用 macOS 27.3，请先阅读[截图兼容性说明](../troubleshooting/common#游戏有画面但无法识别)。安装预发布版不会更新 MaaCore。
 
 ## 系统与运行环境
 
