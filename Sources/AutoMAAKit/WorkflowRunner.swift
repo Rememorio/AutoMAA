@@ -165,6 +165,7 @@ public final class WorkflowRunner {
     private let coreReleaseManifestFetcher: any MAACoreReleaseManifestFetching
     private let portProbe: any PortProbing
     private let gameController: any GameProcessControlling
+    private let hasScreenCaptureAccess: @MainActor @Sendable () -> Bool
     private let shutdownPolicy: ClientShutdownPolicy
     private let timeoutPolicy: MAACommandTimeoutPolicy
     private let maintenanceRetryDelay: Duration
@@ -230,6 +231,7 @@ public final class WorkflowRunner {
         gameController: any GameProcessControlling,
         shutdownPolicy: ClientShutdownPolicy,
         commandRunner: any CommandRunning = CommandRunner(),
+        hasScreenCaptureAccess: @escaping @MainActor @Sendable () -> Bool = ScreenCaptureAccess.isGranted,
         timeoutPolicy: MAACommandTimeoutPolicy = .standard,
         maintenanceRetryDelay: Duration = UpdatePolicy.retryDelay,
         maintenanceDownloadStallTimeout: TimeInterval = UpdatePolicy.downloadStallTimeout,
@@ -244,6 +246,7 @@ public final class WorkflowRunner {
         self.directories = directories
         self.portProbe = portProbe
         self.gameController = gameController
+        self.hasScreenCaptureAccess = hasScreenCaptureAccess
         self.shutdownPolicy = shutdownPolicy
         self.commandRunner = commandRunner
         self.timeoutPolicy = timeoutPolicy
@@ -482,6 +485,17 @@ public final class WorkflowRunner {
                     return !state.isResolved(key) && (mayRunFight(key) || !state.needsFightConfirmation(key))
                 }
             }
+        }
+        // An entirely blocked run must not replace the previous round or refresh MAA resources.
+        if !Task.isCancelled, !pendingClients.isEmpty, pendingClients.allSatisfy(\.usesSystemScreenCapture),
+           !hasScreenCaptureAccess() {
+            let reason = "未获得录屏权限，未启动游戏。\(ScreenCaptureAccess.guidance)"
+            report.fatalError = reason
+            report.unexecutedSteps = totalSteps - activeClients.reduce(0) { count, client in
+                count + completedStepCount(plan: plan, client: client, state: state)
+            }
+            emit(.failed, reason, 0, .error, startBlocker: .screenCapturePermission)
+            return report
         }
         do {
             for client in pendingClients {
@@ -1704,8 +1718,19 @@ public final class WorkflowRunner {
         }
     }
 
+    private func canCapture(_ client: ClientConfiguration) -> Bool {
+        !client.usesSystemScreenCapture || hasScreenCaptureAccess()
+    }
+
+    private func requireCaptureAccess(_ client: ClientConfiguration) throws {
+        guard canCapture(client) else {
+            throw ManualInterventionError(scope: .client, reason: "未获得录屏权限", guidance: ScreenCaptureAccess.guidance)
+        }
+    }
+
     private func launch(_ client: ClientConfiguration, configuredClients: [ClientConfiguration]) async throws {
         guard !Task.isCancelled else { throw RuntimeError.cancelled }
+        try requireCaptureAccess(client)
         emit(.launching, "正在启动\(clientText(client))", 0, .info, client: client)
         guard !client.bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw RuntimeError.bundleIdentifierMissing(client.displayName)
@@ -1735,6 +1760,7 @@ public final class WorkflowRunner {
         let state = try await shutdownState(client)
         guard !Task.isCancelled else { throw RuntimeError.cancelled }
         guard state.processRunning, state.portOpen else { throw RuntimeError.clientOwnershipLost(client.displayName) }
+        try requireCaptureAccess(client)
     }
 
     private func switchAccount(
@@ -2692,7 +2718,7 @@ public final class WorkflowRunner {
         guard let instance = ownedClients[client.id] else { return }
         emit(.closing, "正在关闭\(clientText(client))", 0, .info, client: client)
         let initial = try await shutdownState(client)
-        if initial.portOpen, initial.processRunning, !Task.isCancelled {
+        if initial.portOpen, initial.processRunning, !Task.isCancelled, canCapture(client) {
             let startedAt = ContinuousClock.now
             let result = await runCommand(
                 executable: configuration.cliPath,

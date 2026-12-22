@@ -26,6 +26,59 @@ private actor ControlledEnvironmentCheck {
 
 @Suite("MAA environment feedback")
 struct MAAEnvironmentTests {
+    @Test("checking screen capture only reads effective access and never changes client settings")
+    @MainActor
+    func screenCapturePreflight() {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = makeModel(root: root, checker: ControlledEnvironmentCheck())
+        let original = model.configuration
+        #expect(model.screenCapturePermission == .unchecked)
+        model.refreshScreenCapturePermission(check: { false })
+        #expect(model.screenCapturePermission == .notGranted)
+        model.refreshScreenCapturePermission(check: { true })
+        #expect(model.screenCapturePermission == .granted)
+        model.refreshScreenCapturePermission(check: { false })
+        #expect(model.screenCapturePermission == .notGranted)
+        #expect(model.feedback.notices.isEmpty)
+        #expect(model.configuration == original)
+    }
+
+    @Test("a request must take effect for the current app before it counts as authorized")
+    @MainActor
+    func screenCaptureRequest() {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = makeModel(root: root, checker: ControlledEnvironmentCheck())
+        var requests = 0
+        model.requestScreenCapturePermission(check: { false }, request: { requests += 1; return true })
+        #expect(requests == 1)
+        #expect(model.screenCapturePermission == .needsSettings)
+        model.refreshScreenCapturePermission(check: { false })
+        #expect(model.screenCapturePermission == .needsSettings)
+        model.requestScreenCapturePermission(check: { false }, request: { requests += 1; return false })
+        #expect(requests == 1)
+        model.refreshScreenCapturePermission(check: { true })
+        #expect(model.screenCapturePermission == .granted)
+        model.requestScreenCapturePermission(check: { true }, request: { requests += 1; return true })
+        #expect(requests == 1)
+    }
+
+    @Test("an explicit request is suppressed during a workflow and rechecks the result when idle")
+    @MainActor
+    func screenCaptureRequestWhileBusy() {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = makeModel(root: root, checker: ControlledEnvironmentCheck())
+        var allowed = false
+        model.isRunning = true
+        model.requestScreenCapturePermission(check: { allowed }, request: { allowed = true; return true })
+        #expect(!allowed)
+        model.isRunning = false
+        model.requestScreenCapturePermission(check: { allowed }, request: { allowed = true; return true })
+        #expect(model.screenCapturePermission == .granted)
+    }
+
     @Test("a missing CLI is reported in the environment page without a global notice")
     @MainActor
     func missingCLIIsInline() throws {

@@ -55,7 +55,7 @@ struct ClientEditorView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Toggle("使用系统屏幕捕捉", isOn: $client.usesSystemScreenCapture)
                             Text(client.usesSystemScreenCapture
-                                ? "需要支持命令行捕捉的 MaaCore 和录屏权限。请保持游戏窗口可见。"
+                                ? "需要支持命令行捕捉的 MaaCore。请在“设置 → MAA 环境”检查录屏权限，运行时保持游戏窗口可见。"
                                 : "默认由 MaaTools 截图。macOS 27.3 上若无法识别画面，可尝试系统屏幕捕捉。")
                                 .font(.caption).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)

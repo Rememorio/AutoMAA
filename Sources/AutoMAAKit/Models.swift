@@ -727,13 +727,14 @@ public struct WorkflowRunSummary: Codable, Sendable, Equatable {
 }
 
 public enum WorkflowStartBlocker: String, Codable, Sendable {
-    case clientUsingPort, unknownPortOwner, clientAlreadyOpen
+    case clientUsingPort, unknownPortOwner, clientAlreadyOpen, screenCapturePermission
 
     public var title: String {
         switch self {
         case .clientUsingPort: "客户端占用端口"
         case .unknownPortOwner: "端口被未知程序占用"
         case .clientAlreadyOpen: "客户端已打开"
+        case .screenCapturePermission: "缺少录屏权限"
         }
     }
 

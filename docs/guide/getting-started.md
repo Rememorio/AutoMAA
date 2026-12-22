@@ -58,7 +58,7 @@
 | 服务器 | 与游戏实际服务器一致 |
 | 游戏 App | 自动发现或手动选择 PlayCover 中的游戏 `.app` |
 | MaaTools 地址 | 使用游戏窗口显示的地址；本机通常为 `127.0.0.1:1717` |
-| 截图方式 | 默认沿用 maa-cli 的 PlayCover 配置。v0.20.0-beta.1 起可在“连接详情”中为单个客户端启用[系统屏幕捕捉](../troubleshooting/common#游戏有画面但无法识别) |
+| 截图方式 | 默认沿用 maa-cli 的 PlayCover 配置。可在“连接详情”中为单个客户端启用[系统屏幕捕捉](../troubleshooting/common#游戏有画面但无法识别)，并在“设置 → MAA 环境”检查[录屏权限](../troubleshooting/common#录屏权限与更新后重新授权)（v0.20.0-beta.3 起） |
 | MAA Profile | 为每个客户端设置不同的名称，例如 `client-cn`、`client-jp` |
 | Bundle Identifier | 与所选游戏 App 一致，用于识别和关闭该客户端 |
 

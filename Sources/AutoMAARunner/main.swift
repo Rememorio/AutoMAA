@@ -6,6 +6,11 @@ import Foundation
 enum AutoMAARunnerMain {
     @MainActor
     static func main() async {
+        if CommandLine.arguments.contains("--check-screen-capture") {
+            let granted = ScreenCaptureAccess.isGranted()
+            print(granted ? "AutoMAA Runner: 已获得录屏权限" : "AutoMAA Runner: 未获得录屏权限")
+            exit(granted ? EXIT_SUCCESS : EXIT_FAILURE)
+        }
         let notificationCenter = ImportantNotificationCenter()
         if CommandLine.arguments.contains("--test-notification") {
             let result = await notificationCenter.postTestNotification()

@@ -1153,12 +1153,16 @@ final class AutoMAAKitTests: XCTestCase {
             WeeklyScheduleRule(weekdays: [.monday, .saturday], hour: 9, minute: 15),
             WeeklyScheduleRule(weekdays: [.sunday], hour: 21, minute: 35),
         ])
-        let manager = LaunchAgentManager(directories: AppDirectories(root: root))
-        let runnerURL = URL(filePath: "/Applications/AutoMAA.app/Contents/MacOS/AutoMAARunner")
+        let manager = LaunchAgentManager(
+            directories: AppDirectories(root: root), launchAgentsDirectory: root.appending(path: "Agents"),
+            systemIntegrationEnabled: false, applicationBundleIdentifier: "dev.automaa.tests.host"
+        )
+        let runnerURL = root.appending(path: "Fixture.app/Contents/MacOS/AutoMAARunner")
 
         let payload = manager.propertyList(runnerURL: runnerURL, plan: plan)
 
         XCTAssertEqual(payload["Label"] as? String, manager.label(planID: plan.id))
+        XCTAssertEqual(payload["AssociatedBundleIdentifiers"] as? [String], ["dev.automaa.tests.host"])
         XCTAssertEqual(payload["ProgramArguments"] as? [String], [
             runnerURL.path, "--plan", plan.id.uuidString.lowercased(),
         ])
@@ -4198,6 +4202,109 @@ final class AutoMAAKitTests: XCTestCase {
         let state = try ExecutionStateStore(directories: AppDirectories(root: root)).loadForExecution()
         XCTAssertEqual(state.completedSteps.count, report.runSummary?.completedSteps)
         return (report, runtime)
+    }
+
+    private func capturePlan(at root: URL, captureModes: [Bool]) throws -> AppConfiguration {
+        let clients = try captureModes.enumerated().map { index, capture in
+            let app = root.appending(path: "Fixture-\(index).app")
+            try createTestApplication(at: app)
+            var client = ClientConfiguration(name: "测试 \(index)", kind: .official, appPath: app.path,
+                address: "127.0.0.1:\(61490 + index)", profileName: "capture-\(index)",
+                bundleIdentifier: "dev.automaa.tests.capture.\(index)", accounts: [.init(name: "测试账号")])
+            client.usesSystemScreenCapture = capture
+            return client
+        }
+        var plan = AutomationPlan.lightRoutine
+        plan.policy.hotUpdateBeforeRun = false
+        plan.recruit.enabled = false
+        plan.fight.enabled = false
+        plan.mall.enabled = false
+        plan.infrast.enabled = false
+        plan.award.enabled = true
+        return AppConfiguration(cliPath: "/usr/bin/true", clients: clients, plans: [plan])
+    }
+
+    @MainActor
+    func testScreenCaptureDenialPreservesPreviousRoundBeforeAnyCommand() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directories = AppDirectories(root: root)
+        var config = try capturePlan(at: root, captureModes: [true, true])
+        config.plans[0].policy.hotUpdateBeforeRun = true
+        let planID = config.plans[0].id
+        var state = ExecutionState().forGameDays(of: config.clients, at: Date())
+        let round = state.startRound(for: planID, at: Date())
+        try ExecutionStateStore(directories: directories).save(state)
+        let previous = try Data(contentsOf: directories.executionState)
+        let runtime = StubClientRuntime(closesOnForce: true)
+        let commands = StubCommandRunner()
+        let runner = WorkflowRunner(directories: directories, portProbe: runtime, gameController: runtime,
+            shutdownPolicy: .immediate, commandRunner: commands, hasScreenCaptureAccess: { false }, eventSink: runtime.record)
+        let result = await runner.run(config, planID: planID)
+        XCTAssertTrue(try XCTUnwrap(result.fatalError).contains("录屏权限"))
+        XCTAssertEqual(runtime.events.last?.log.startBlocker, .screenCapturePermission)
+        XCTAssertEqual(result.unexecutedSteps, 2)
+        XCTAssertEqual(runtime.launches, 0)
+        XCTAssertTrue(runtime.terminationRequests.isEmpty)
+        let calls = await commands.calls(for: "dir")
+        XCTAssertTrue(calls.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: directories.executionState), previous)
+        XCTAssertEqual(ExecutionStateStore(directories: directories).loadSnapshot().currentRound(for: planID)?.id, round.id)
+    }
+
+    @MainActor
+    func testScreenCaptureMixedPlanResumesOnlyBlockedClientAfterGrant() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directories = AppDirectories(root: root)
+        let config = try capturePlan(at: root, captureModes: [true, false])
+        let planID = config.plans[0].id
+        let runtime = StubClientRuntime(closesOnForce: true, opensOnWait: true)
+        let commands = StubCommandRunner()
+        func run(_ request: WorkflowRunRequest, allowed: @escaping @MainActor @Sendable () -> Bool) async -> WorkflowReport {
+            let runner = WorkflowRunner(directories: directories, portProbe: runtime, gameController: runtime,
+                shutdownPolicy: .immediate, commandRunner: commands, hasScreenCaptureAccess: allowed)
+            return await runner.run(config, planID: planID, request: request)
+        }
+        let denied = await run(.newRound) { false }
+        XCTAssertNil(denied.fatalError)
+        XCTAssertEqual(denied.unexecutedSteps, 1)
+        XCTAssertEqual(denied.succeededSteps, 1)
+        XCTAssertTrue(denied.attentionMessages.first?.contains("录屏权限") == true)
+        XCTAssertEqual(runtime.launches, 1)
+        let state = ExecutionStateStore(directories: directories).loadSnapshot()
+        let round = try XCTUnwrap(state.currentRound(for: planID))
+        let resumed = await run(.resume(roundID: round.id)) { true }
+        XCTAssertTrue(resumed.isSuccess)
+        XCTAssertEqual(resumed.succeededSteps, 1)
+        XCTAssertEqual(runtime.launches, 2)
+        let done = await run(.resume(roundID: round.id)) {
+            XCTFail("Resolved clients must not request a preflight")
+            return false
+        }
+        XCTAssertTrue(done.isSuccess)
+        XCTAssertEqual(runtime.launches, 2)
+    }
+
+    @MainActor
+    func testScreenCaptureRevokedAfterLaunchClosesOwnedClientWithoutRunningMAA() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let config = try capturePlan(at: root, captureModes: [true])
+        let runtime = StubClientRuntime(closesOnForce: true)
+        let commands = StubCommandRunner()
+        let runner = WorkflowRunner(directories: AppDirectories(root: root), portProbe: runtime, gameController: runtime,
+            shutdownPolicy: .immediate, commandRunner: commands, hasScreenCaptureAccess: { runtime.launches == 0 })
+        let report = await runner.run(config, planID: config.plans[0].id)
+        XCTAssertEqual(runtime.launches, 1)
+        XCTAssertFalse(runtime.isClientRunning)
+        XCTAssertFalse(runtime.isPortOpen)
+        XCTAssertEqual(report.unexecutedSteps, 1)
+        XCTAssertTrue(report.attentionMessages.first?.contains("录屏权限") == true)
+        for name in ["startup", "run", "closedown"] {
+            let calls = await commands.calls(for: name)
+            XCTAssertTrue(calls.isEmpty)
+        }
     }
 
     @MainActor

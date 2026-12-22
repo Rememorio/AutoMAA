@@ -29,16 +29,19 @@ public struct LaunchAgentManager: Sendable {
     private let launchAgentsDirectory: URL
     private let systemIntegrationEnabled: Bool
     private let runnerIdentity: String
+    private let applicationBundleIdentifier: String?
 
     public init(
         directories: AppDirectories = .init(),
         launchAgentsDirectory: URL? = nil,
         systemIntegrationEnabled: Bool = true,
-        runnerIdentity: String = "development"
+        runnerIdentity: String = "development",
+        applicationBundleIdentifier: String? = nil
     ) {
         self.directories = directories
         self.systemIntegrationEnabled = systemIntegrationEnabled
         self.runnerIdentity = runnerIdentity
+        self.applicationBundleIdentifier = applicationBundleIdentifier
         if systemIntegrationEnabled {
             service = LaunchAgentService { arguments in
                 try await CommandRunner().run(executable: "/bin/launchctl", arguments: arguments,
@@ -91,7 +94,7 @@ public struct LaunchAgentManager: Sendable {
     }
 
     func propertyList(runnerURL: URL, plan: AutomationPlan) -> [String: Any] {
-        [
+        var definition: [String: Any] = [
             "Label": label(planID: plan.id),
             "ProgramArguments": [runnerURL.path, "--plan", plan.id.uuidString.lowercased()],
             "StartCalendarInterval": plan.schedule.slots.map {
@@ -104,6 +107,10 @@ public struct LaunchAgentManager: Sendable {
             "StandardOutPath": directories.logs.appending(path: "launchd-\(plan.id.uuidString.lowercased()).out.log").path,
             "StandardErrorPath": directories.logs.appending(path: "launchd-\(plan.id.uuidString.lowercased()).err.log").path,
         ]
+        if let applicationBundleIdentifier, !applicationBundleIdentifier.isEmpty {
+            definition["AssociatedBundleIdentifiers"] = [applicationBundleIdentifier]
+        }
+        return definition
     }
 
     public func uninstall(planID: UUID) async throws {

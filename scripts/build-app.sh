@@ -23,7 +23,6 @@ done
 APP_DIR="$PROJECT_DIR/.build/AutoMAA.app"
 BUILD_VERSION="$(/bin/date -u +%Y%m%d%H%M%S)"
 BUNDLE_IDENTIFIER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PROJECT_DIR/scripts/Info.plist")"
-LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
 /bin/rm -rf -- "$APP_DIR"
 /bin/mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
@@ -54,6 +53,5 @@ if [[ "$PROBE_IDENTIFIER" != "$BUNDLE_IDENTIFIER.resource-probe" ]]; then
     exit 2
 fi
 /usr/bin/touch "$APP_DIR"
-"$LSREGISTER" -f "$APP_DIR"
 
 echo "$APP_DIR"

@@ -22,6 +22,13 @@ enum SidebarSelection: Hashable {
 
 typealias ReadinessIssue = ConfigurationProblem
 
+enum ScreenCapturePermission: Equatable {
+    case unchecked
+    case notGranted
+    case needsSettings
+    case granted
+}
+
 enum PlanRunState: Equatable {
     case ready
     case running
@@ -189,6 +196,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var maaVersionSummary = "尚未检测"
     @Published private(set) var maaEnvironmentDiagnostic: String?
     @Published private(set) var isCheckingMAAEnvironment = false
+    @Published private(set) var screenCapturePermission: ScreenCapturePermission = .unchecked
     @Published private(set) var applicationUpdateState: ApplicationUpdateState = .idle
     var isApplicationUpdateWindowVisible = false
     @Published private(set) var releaseNotesCacheError: String?
@@ -292,7 +300,8 @@ final class AppModel: ObservableObject {
             directories: directories,
             launchAgentsDirectory: launchAgentsDirectory,
             systemIntegrationEnabled: managesSystemLaunchAgents,
-            runnerIdentity: "\(applicationVersion)-\(applicationBuild)"
+            runnerIdentity: "\(applicationVersion)-\(applicationBuild)",
+            applicationBundleIdentifier: Bundle.main.bundleIdentifier
         )
         applicationUpdateRepository = Bundle.main.object(forInfoDictionaryKey: "AutoMAAUpdateRepository") as? String
             ?? SoftwareUpdateService.defaultRepository
@@ -844,6 +853,26 @@ final class AppModel: ObservableObject {
         } else {
             refreshNotificationAuthorization()
         }
+    }
+
+    func refreshScreenCapturePermission(check: () -> Bool = { ScreenCaptureAccess.isGranted() }) {
+        if check() {
+            screenCapturePermission = .granted
+        } else if screenCapturePermission != .needsSettings {
+            screenCapturePermission = .notGranted
+        }
+    }
+
+    func requestScreenCapturePermission(
+        check: () -> Bool = { ScreenCaptureAccess.isGranted() },
+        request: @MainActor () -> Bool = { ScreenCaptureAccess.request() }
+    ) {
+        guard !isWorkflowRunning, !applicationUpdateState.blocksWorkflow else { return }
+        refreshScreenCapturePermission(check: check)
+        guard screenCapturePermission == .notGranted else { return }
+        _ = request()
+        // System Settings may display an older build's grant until the app is added again.
+        screenCapturePermission = check() ? .granted : .needsSettings
     }
 
     func requestNotificationAuthorization() {

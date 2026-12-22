@@ -186,6 +186,69 @@ struct SettingsView: View {
         NSWorkspace.shared.open(URL(filePath: "/System/Applications/System Settings.app", directoryHint: .isDirectory))
     }
 
+    private var screenCaptureSection: some View {
+        let permission = model.screenCapturePermission
+        let inUse = model.configuration.clients.contains { $0.enabled && $0.usesSystemScreenCapture }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Text("录屏权限").font(.headline)
+                Group {
+                    switch permission {
+                    case .unchecked:
+                        Text("尚未检测")
+                    case .granted:
+                        Label("已授权", systemImage: "checkmark.circle").foregroundStyle(Color.maaAccent)
+                    case .notGranted, .needsSettings:
+                        Label("未授权", systemImage: "minus.circle")
+                            .foregroundStyle(inUse || permission == .needsSettings ? Color.orange : .secondary)
+                    }
+                }
+                .font(.callout)
+                Spacer()
+                if permission == .notGranted {
+                    ActionTextButton(title: "请求授权…", symbol: "hand.raised", tint: .maaAccent,
+                                     help: "请求 macOS 允许 AutoMAA 录屏") {
+                        model.requestScreenCapturePermission()
+                    }
+                    .disabled(model.isWorkflowRunning || model.applicationUpdateState.blocksWorkflow)
+                }
+                ActionTextButton(title: "打开系统设置…", symbol: "arrow.up.right.square",
+                                 help: "打开“隐私与安全性”中的“录屏与系统录音”") {
+                    openScreenCaptureSettings()
+                }
+                ActionTextButton(title: "重新检测", symbol: "arrow.clockwise", help: "重新检测当前 AutoMAA 的录屏权限") {
+                    model.refreshScreenCapturePermission()
+                }
+            }
+            Group {
+                switch permission {
+                case .unchecked, .granted:
+                    Text("仅使用系统屏幕捕捉时需要。这里显示当前应用的权限，定时任务会在运行前单独检查。")
+                case .notGranted, .needsSettings:
+                    Text(permission == .needsSettings
+                         ? "请在“录屏与系统录音”中允许 AutoMAA 录屏。"
+                         : "仅使用系统屏幕捕捉时需要录屏权限。")
+                    Text("更新后若开关已打开却仍提示授权，请在列表中移除 AutoMAA，再添加当前版本并重启应用。")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active { model.refreshScreenCapturePermission() }
+        }
+    }
+
+    private func openScreenCaptureSettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"),
+              NSWorkspace.shared.open(url) else {
+            model.showFeedback("请手动打开“系统设置 → 隐私与安全性 → 录屏与系统录音”。",
+                               tone: .error, destination: .settings(.environment))
+            return
+        }
+    }
+
     private var maaSections: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
@@ -232,6 +295,8 @@ struct SettingsView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            Divider()
+            screenCaptureSection
             Divider()
             HStack(alignment: .firstTextBaseline) {
                 Text("维护").font(.headline)

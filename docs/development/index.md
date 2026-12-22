@@ -14,6 +14,10 @@ open .build/AutoMAA.app --args --data-directory /tmp/automaa-development
 
 构建产物位于 `.build/AutoMAA.app`。构建脚本使用当前 Xcode 选定的 macOS SDK，并在打包前校验四个可执行文件的链接 SDK 版本，保留 macOS 14 部署目标。上面的启动命令使用独立数据目录，同时隔离配置、日志和 LaunchAgent，并关闭系统 LaunchAgent 集成与自动更新检查。界面测试始终使用这一入口，不读取或覆盖日常使用的配置。
 
+### 检查定时进程的录屏权限
+
+从 v0.20.0-beta.3 起，`AutoMAARunner --check-screen-capture` 只检查当前进程的录屏权限。已授权时退出码为 0，未授权时为 1。该命令不读取方案、不启动游戏、不请求授权。要验证定时执行环境，需通过同一图形会话中的独立临时 LaunchAgent 启动已安装的 Runner，保留应用关联，参数仅传 `--check-screen-capture`，验证后卸载并清理临时项。从终端直接执行可能反映终端的授权。
+
 ## 上游协议范围
 
 任务生成参数与配置结构对照 [MaaCore v6.23.5](https://github.com/MaaAssistantArknights/MaaAssistantArknights/releases/tag/v6.23.5)、[MAA 集成文档](https://docs.maa.plus/zh-cn/protocol/integration.html) 和 [maa-cli v0.7.8](https://github.com/MaaAssistantArknights/maa-cli/releases/tag/v0.7.8) 的[任务 schema](https://github.com/MaaAssistantArknights/maa-cli/blob/v0.7.8/crates/maa-cli/schemas/task.schema.json)与[连接 schema](https://github.com/MaaAssistantArknights/maa-cli/blob/v0.7.8/crates/maa-cli/schemas/asst.schema.json)。临期理智药使用 `medicine_expire_days`，公招保留标签使用 `preserve_tags`。生成器省略已弃用的 `expiring_medicine`、`skip_robot` 和 `expedite_times`。
