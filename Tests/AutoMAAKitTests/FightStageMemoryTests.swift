@@ -3,6 +3,19 @@ import XCTest
 @testable import AutoMAAKit
 
 final class FightStageMemoryTests: XCTestCase {
+    func testRecoveryCleanupRequiresBothTheStoredTargetAndACorroboratingTable() {
+        let clientID = UUID(), accountID = UUID()
+        for (known, codes) in [("UR-5", ["ONUR-5", "UR-5"]), ("UR-5", []), ("CE-6", ["UR-5"])] {
+            var memory = FightStageMemory()
+            memory.remember(known, clientID: clientID, accountID: accountID)
+            memory.markRecoveryRequired(clientID: clientID, accountID: accountID, stage: "ONUR-5", temporaryStage: "1-7")
+            let original = memory
+            XCTAssertFalse(memory.discardMisreadRecovery(clientID: clientID, accountID: accountID,
+                                                         catalog: .init(codes: Set(codes))))
+            XCTAssertEqual(memory, original)
+        }
+    }
+
     func testObservedRecoveryAndTemporaryStageRoundTripWithoutInventingSuccessfulCompletion() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

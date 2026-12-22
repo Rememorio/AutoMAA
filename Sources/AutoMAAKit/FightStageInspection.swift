@@ -10,11 +10,12 @@ enum FightStageInspection: Equatable, Sendable {
 
     static let taskName = "automaa-stage-inspection"
 
-    static func read(_ callbacks: String, command: CommandResult) -> Self? {
+    static func read(_ callbacks: String, command: CommandResult, catalog: FightStageCatalog = .init()) -> Self? {
         guard command.exitCode == 0, !command.timedOut, !command.cancelled else { return nil }
         var completed = false
         var failed = false
         var observation: Self?
+        var detailCode: String?
         for line in callbacks.split(separator: "\n") {
             guard let marker = line.range(of: "Assistant::append_callback | "),
                   let brace = line[marker.upperBound...].firstIndex(of: "{"),
@@ -31,13 +32,21 @@ enum FightStageInspection: Equatable, Sendable {
             case "AutoMAAInspectStage":
                 let text = (details["result"] as? [String: Any])?["text"] as? String ?? ""
                 observation = FightStagePolicy.regularStage(from: text, times: 1).map(Self.regular) ?? .unknown
+                detailCode = nil
+            case "AutoMAAInspectStageCode":
+                let text = (details["result"] as? [String: Any])?["text"] as? String ?? ""
+                detailCode = FightStagePolicy.regularStage(from: text, times: 1)
             case "AutoMAAInspectUnknown": observation = .unknown
             case "AutoMAAInspectUnavailable": observation = .unavailable
             case "AutoMAAInspectPageUnrecognized": observation = .pageUnrecognized
             default: break
             }
         }
-        return completed && !failed ? observation : nil
+        guard completed && !failed else { return nil }
+        guard case let .regular(text) = observation, let candidate = catalog.stageAfterLabel(in: text) else { return observation }
+        // A shorter crop alone can also be a truncated, unlisted stage. Never guess between the two.
+        guard catalog.codes.contains(candidate) else { return detailCode == candidate ? .unknown : observation }
+        return detailCode == candidate ? .regular(candidate) : .unknown
     }
 
     static func prepare(at root: URL, client: ClientConfiguration, resourceDirectory: URL? = nil) throws {
@@ -82,8 +91,12 @@ enum FightStageInspection: Equatable, Sendable {
         last["action"] = "ClickSelf"
         last["maxTimes"] = 1
         last["exceededNext"] = ["AutoMAAInspectUnavailable"]
-        var stage = node("ClickedCorrectStage")
+        var stage = node("ClickedCorrectStage", next: ["AutoMAAInspectStageCode", "AutoMAAInspectDone"])
         stage["text"] = [String]()
+        // Exclude the label on the left, retaining the right edge of ClickedCorrectStage for long codes.
+        var stageCode = node("ClickedCorrectStage")
+        stageCode["text"] = [String]()
+        stageCode["roi"] = [922, 72, 143, 40]
         var annihilation = node("UsePrts-Annihilation")
         annihilation["template"] = "UsePrts-Annihilation.png"
         var annihilationActive = node("UsePrts-AnnihilationSuccess")
@@ -100,6 +113,8 @@ enum FightStageInspection: Equatable, Sendable {
             "AutoMAAInspectAnnihilation": annihilation,
             "AutoMAAInspectAnnihilationActive": annihilationActive,
             "AutoMAAInspectStage": stage,
+            "AutoMAAInspectStageCode": stageCode,
+            "AutoMAAInspectDone": ["algorithm": "JustReturn", "action": "DoNothing"],
             "AutoMAAInspectUnknown": ["algorithm": "JustReturn", "action": "DoNothing"],
             "AutoMAAInspectUnavailable": ["algorithm": "JustReturn", "action": "DoNothing"],
             "AutoMAAInspectPageUnrecognized": ["algorithm": "JustReturn", "action": "DoNothing"],

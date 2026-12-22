@@ -750,7 +750,8 @@ public final class WorkflowRunner {
                     do {
                         if task == .fight {
                             outcome = try await runFight(plan: plan, account: account, client: client,
-                                                        configuration: configuration, runDate: runDate, cache: locations?.cache, state: &state,
+                                                        configuration: configuration, runDate: runDate, installation: locations?.installation,
+                                                        cache: locations?.cache, state: &state,
                                                         memory: &fightStageMemory, weekly: &weeklyAnnihilation,
                                                         isSupplement: isResume || retryStep != nil,
                                                         includingUncertain: authorized.contains(key) || retryStep?.key == key)
@@ -2012,11 +2013,14 @@ public final class WorkflowRunner {
             : "MAA 引擎已更新，识别数据已通过校验"
     }
 
-    private func inspectFightStage(configuration: AppConfiguration, client: ClientConfiguration,
-                                  account: AccountConfiguration) async throws -> FightStageInspection {
+    private func inspectFightStage(configuration: AppConfiguration, client: ClientConfiguration, account: AccountConfiguration,
+                                   installation: MAAInstallationPaths?, cache: URL?) async throws
+        -> (stage: FightStageInspection, catalog: FightStageCatalog) {
         let root = FileManager.default.temporaryDirectory.appending(path: "automaa-stage-inspection-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
-        let resourceDirectory = await maaDirectory(cliPath: configuration.cliPath, name: "resource")
+        let resourceDirectory: URL?
+        if let installation { resourceDirectory = installation.resource }
+        else { resourceDirectory = await maaDirectory(cliPath: configuration.cliPath, name: "resource") }
         try FightStageInspection.prepare(at: root, client: client, resourceDirectory: resourceDirectory)
         emit(.runningTask, "\(accountText(account))：正在识别当前/上次关卡（不开始作战）", 0, .info,
              client: client, account: account, task: .fight)
@@ -2025,16 +2029,25 @@ public final class WorkflowRunner {
                                       arguments: ["run", FightStageInspection.taskName, "-p", FightStageInspection.taskName, "--batch"],
                                       timeout: 60, environment: ["MAA_STATE_DIR": root.path], configurationDirectory: root)
         guard !result.cancelled, !Task.isCancelled else { throw RuntimeError.cancelled }
-        let evidence = await Task.detached(priority: .utility) { FightCommandEvidence.read(from: root) }.value
+        let resources = [resourceDirectory, installation?.hotUpdate.appending(path: "resource"),
+                         cache?.appending(path: "resource")].compactMap { $0 }
+        let (evidence, catalog) = await Task.detached(priority: .utility) {
+            (FightCommandEvidence.read(from: root), FightStageCatalog.load(resources: resources, client: client.kind))
+        }.value
+        guard !Task.isCancelled else { throw RuntimeError.cancelled }
         if let currentRunID {
             diagnosticLogStore.append(CommandResult(exitCode: result.exitCode, standardOutput: evidence.callbacks,
                                                     standardError: "", timedOut: result.timedOut),
                                       command: "Stage inspection callbacks", runID: currentRunID, sensitiveValues: currentSensitiveValues)
         }
-        guard let stage = FightStageInspection.read(evidence.callbacks, command: result) else {
+        guard let stage = FightStageInspection.read(evidence.callbacks, command: result, catalog: catalog) else {
             throw MAAConfigurationWriterError.invalidConfiguration("无法在开战前确认关卡页面，未开始作战；请检查游戏与 MAA 识别资源，或改用固定关卡")
         }
-        return stage
+        if catalog.hasReadFailure {
+            emit(.runningTask, "部分关卡表读取失败，仅用可读取的关卡表复核编号", 0, .warning,
+                 client: client, account: account, task: .fight)
+        }
+        return (stage, catalog)
     }
 
     private func fightStageSchedule(cache: URL?) async -> FightStageSchedule {
@@ -2056,6 +2069,7 @@ public final class WorkflowRunner {
         client: ClientConfiguration,
         configuration: AppConfiguration,
         runDate: Date,
+        installation: MAAInstallationPaths?,
         cache: URL?,
         state: inout ExecutionState,
         memory: inout FightStageMemory,
@@ -2092,21 +2106,14 @@ public final class WorkflowRunner {
             targetConfiguration.weeklyAnnihilation.enabled = true
         }
         let needsRegularTarget = FightStagePolicy.requiresExplicitRegularStage(in: targetConfiguration, progress: previous)
-        let resolution = FightStagePolicy.resolve(targetConfiguration, memory: memory, clientID: client.id, accountID: account.id, progress: previous)
-        var stage: String
-        var useCurrentStage = false
-        let remembered = memory.stage(clientID: client.id, accountID: account.id)
         let canSelect = previous == nil || previous?.canReselectRegularStage == true
             || (previous?.regular == nil && previous?.regularStage.isEmpty == true)
         let inspect = canSelect && needsRegularTarget && !(plan.fight.usesCustomSettings && plan.fight.stageStrategy == .fixed)
-        switch resolution {
-        case let .value(value): stage = value
-        case .omitted: stage = ""
-        case .unavailable: stage = ""
-        }
+        var observation: FightStageInspection?
         if inspect {
-            let observed = try await inspectFightStage(configuration: configuration, client: client, account: account)
-            if observed == .pageUnrecognized {
+            let result = try await inspectFightStage(configuration: configuration, client: client, account: account,
+                                                     installation: installation, cache: cache)
+            if result.stage == .pageUnrecognized {
                 return TaskRunOutcome(
                     succeeded: false,
                     recoveredAfterRetry: false,
@@ -2114,6 +2121,24 @@ public final class WorkflowRunner {
                     failureDetails: "无法识别开战前的关卡页面，未开始作战；请检查游戏页面或改用固定关卡"
                 )
             }
+            observation = result.stage
+            if memory.discardMisreadRecovery(clientID: client.id, accountID: account.id, catalog: result.catalog) {
+                do { try fightStageMemoryStore.save(memory) }
+                catch { throw FightPersistenceError(details: error.localizedDescription) }
+                emit(.runningTask, "\(accountText(account))：恢复编号混入关卡标签，已保留账号原有常规目标", 0, .warning,
+                     client: client, account: account, task: .fight)
+            }
+        }
+        let resolution = FightStagePolicy.resolve(targetConfiguration, memory: memory, clientID: client.id, accountID: account.id, progress: previous)
+        var stage: String
+        var useCurrentStage = false
+        let remembered = memory.stage(clientID: client.id, accountID: account.id)
+        switch resolution {
+        case let .value(value): stage = value
+        case .omitted: stage = ""
+        case .unavailable: stage = ""
+        }
+        if let observed = observation {
             if case let .regular(current) = observed,
                memory.entry(clientID: client.id, accountID: account.id)?.temporaryStage != current {
                 stage = current

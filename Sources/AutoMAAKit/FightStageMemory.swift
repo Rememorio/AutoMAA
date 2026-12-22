@@ -97,6 +97,15 @@ public struct FightStageMemory: Codable, Equatable, Sendable {
         entry(clientID: clientID, accountID: accountID)?.recoveryRequiredAt != nil
     }
 
+    mutating func discardMisreadRecovery(clientID: UUID, accountID: UUID, catalog: FightStageCatalog) -> Bool {
+        guard let index = entries.firstIndex(where: { $0.clientID == clientID && $0.accountID == accountID }),
+              let recovery = entries[index].recoveryStage, let known = entries[index].stage,
+              catalog.codes.contains(known), catalog.stageAfterLabel(in: recovery) == known else { return false }
+        // Keep the recovery marker and temporary stage until a regular settlement succeeds.
+        entries[index].recoveryStage = nil
+        return true
+    }
+
     @discardableResult
     public mutating func remember(
         _ stage: String,

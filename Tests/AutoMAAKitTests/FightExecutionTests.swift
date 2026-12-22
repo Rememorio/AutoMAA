@@ -443,15 +443,17 @@ private actor FightTestCommands: CommandRunning {
     let blockStateSave: Bool
     let blockWeeklySave: Bool
     let inspection: FightStageInspection
+    let inspectionDetail: String?
     let inspectionFailure: CommandResult?
 
     init(_ replies: [Reply], directories: AppDirectories, blockStateSave: Bool, blockWeeklySave: Bool,
-         inspection: FightStageInspection, inspectionFailure: CommandResult?) {
+         inspection: FightStageInspection, inspectionDetail: String?, inspectionFailure: CommandResult?) {
         self.replies = replies
         self.directories = directories
         self.blockStateSave = blockStateSave
         self.blockWeeklySave = blockWeeklySave
         self.inspection = inspection
+        self.inspectionDetail = inspectionDetail
         self.inspectionFailure = inspectionFailure
     }
 
@@ -474,7 +476,7 @@ private actor FightTestCommands: CommandRunning {
         let name = arguments[1]
         if name == FightStageInspection.taskName {
             XCTAssertNotEqual(environment["MAA_CONFIG_DIR"], directories.maaConfig.path)
-            try writeInspectionFixture(inspection, environment: environment)
+            try writeInspectionFixture(inspection, environment: environment, detail: inspectionDetail)
             return inspectionFailure ?? command()
         }
         let data = try Data(contentsOf: directories.maaConfig.appending(path: "tasks/\(name).json"))
@@ -530,6 +532,7 @@ private final class FightFixture {
     var now = ISO8601DateFormatter().date(from: "2026-09-09T00:00:00Z")!
     let runtime = FightTestRuntime()
     var inspection: FightStageInspection = .unknown
+    var inspectionDetail: String?
     var inspectionFailure: CommandResult?
     var directories: AppDirectories { AppDirectories(root: root) }
     var configuration: AppConfiguration { AppConfiguration(cliPath: "/usr/bin/true", clients: [client], plans: [plan]) }
@@ -559,6 +562,13 @@ private final class FightFixture {
     }
 
     func cleanup() { try? FileManager.default.removeItem(at: root) }
+
+    func writeStageCodes(_ codes: [String]) throws {
+        let resources = root.appending(path: "maa-cache/resource")
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        let data = try JSONSerialization.data(withJSONObject: codes.map { ["code": $0, "dropInfos": []] as [String: Any] })
+        try data.write(to: resources.appending(path: "stages.json"))
+    }
 
     func writeStageActivities() throws {
         let cache = root.appending(path: "maa-cache")
@@ -590,7 +600,8 @@ private final class FightFixture {
     func run(_ replies: [FightTestCommands.Reply], retry: Bool = false, reviewedFight: FightRecoveryItem? = nil, blockStateSave: Bool = false,
              blockWeeklySave: Bool = false, request: WorkflowRunRequest? = nil, includingUncertain: [FightRecoveryItem] = []) async -> (WorkflowReport, [FightTestCommands.Call]) {
         let commands = FightTestCommands(replies, directories: directories, blockStateSave: blockStateSave,
-                                         blockWeeklySave: blockWeeklySave, inspection: inspection, inspectionFailure: inspectionFailure)
+                                         blockWeeklySave: blockWeeklySave, inspection: inspection, inspectionDetail: inspectionDetail,
+                                         inspectionFailure: inspectionFailure)
         let runner = WorkflowRunner(directories: directories, portProbe: runtime, gameController: runtime,
                                     shutdownPolicy: ClientShutdownPolicy(maaGracePeriod: 0, systemGracePeriod: 0, forcedGracePeriod: 0),
                                     commandRunner: commands, now: { [self] in now }, eventSink: runtime.record)
@@ -876,6 +887,94 @@ final class FightWorkflowTests: XCTestCase {
         XCTAssertEqual(try parameters(calls[0])["stage"] as? String, "PA-8")
     }
 
+    func testStageLabelFragmentIsCheckedBeforeDispatchAndSettlement() async throws {
+        for times in [1, 8] {
+            let fixture = try FightFixture(award: true)
+            defer { fixture.cleanup() }
+            fixture.plan.fight.stageStrategy = .rememberedRegular
+            try fixture.writeStageCodes(["UR-5", "1-7"])
+            fixture.inspection = .regular("ONUR-5")
+            fixture.inspectionDetail = "UR-5"
+            let settlement = try settlementCallbacks(stage: "UR-5", kind: .regular, times: times)
+            let (report, calls) = await fixture.run([.init(result: command(), callbacks: settlement), .init(result: command())])
+            XCTAssertTrue(report.isSuccess)
+            XCTAssertEqual(report.unconfirmedSteps, 0)
+            XCTAssertEqual(calls.count, 2)
+            let fight = try XCTUnwrap(calls.first)
+            XCTAssertEqual(try parameters(fight)["stage"] as? String, "")
+            XCTAssertEqual(fight.stateBeforeDispatch.fightProgress?[fixture.step.key]?.regularStage, "UR-5")
+            XCTAssertEqual(fixture.state.fightResults?[fixture.step.key]?.times, times)
+            XCTAssertEqual(try FightStageMemoryStore(directories: fixture.directories).load().stage(
+                clientID: fixture.client.id, accountID: fixture.account.id), "UR-5")
+        }
+    }
+
+    func testConflictingLabelReadingsNeverDispatchAGuessedTarget() async throws {
+        for known in [nil, "CE-6"] {
+            let fixture = try FightFixture()
+            defer { fixture.cleanup() }
+            fixture.plan.fight.stageStrategy = .rememberedRegular
+            fixture.plan.fight.fallbackStage = ""
+            try fixture.writeStageCodes(["UR-5", "CE-6"])
+            fixture.inspection = .regular("ONUR-5")
+            fixture.inspectionDetail = "R-5"
+            let store = FightStageMemoryStore(directories: fixture.directories)
+            var memory = FightStageMemory()
+            if let known {
+                memory.remember(known, clientID: fixture.client.id, accountID: fixture.account.id)
+                try store.save(memory)
+            }
+            let (_, calls) = await fixture.run([.init(result: command(), callbacks: noSanity)])
+            XCTAssertEqual(try calls.map { try parameters($0)["stage"] as? String }, known.map { [$0] } ?? [])
+            if known == nil { XCTAssertEqual(fixture.state.fightResults?[fixture.step.key]?.reason, .missingRegularTarget) }
+            XCTAssertEqual(try store.load().stage(clientID: fixture.client.id, accountID: fixture.account.id), known)
+        }
+    }
+
+    func testCorrectedTargetStillRequiresMatchingSettlementAndCannotAutoRetry() async throws {
+        let fixture = try FightFixture()
+        defer { fixture.cleanup() }
+        fixture.plan.fight.stageStrategy = .rememberedRegular
+        fixture.plan.fight.fallbackStage = "1-7"
+        try fixture.writeStageCodes(["UR-5", "1-7"])
+        fixture.inspection = .regular("ONUR-5")
+        fixture.inspectionDetail = "UR-5"
+        let wrong = try settlementCallbacks(stage: "CE-6", kind: .regular)
+        let (report, calls) = await fixture.run([.init(result: command(), callbacks: wrong)])
+        XCTAssertEqual(report.unconfirmedSteps, 1)
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertEqual(fixture.state.fightProgress?[fixture.step.key]?.regularStage, "UR-5")
+        XCTAssertEqual(fixture.state.fightResults?[fixture.step.key]?.reason, .unexpectedStage)
+        XCTAssertTrue(fixture.state.needsFightConfirmation(fixture.step.key))
+        XCTAssertFalse(fixture.state.completedSteps.contains(fixture.step.key))
+        XCTAssertNil(try FightStageMemoryStore(directories: fixture.directories).load().stage(
+            clientID: fixture.client.id, accountID: fixture.account.id))
+        let (_, resumeCalls) = await fixture.run([])
+        XCTAssertTrue(resumeCalls.isEmpty)
+        XCTAssertTrue(fixture.state.needsFightConfirmation(fixture.step.key))
+    }
+
+    func testPollutedRecoveryDoesNotOverrideKnownTargetAfterTemporaryStage() async throws {
+        let fixture = try FightFixture()
+        defer { fixture.cleanup() }
+        fixture.plan.fight.stageStrategy = .rememberedRegular
+        try fixture.writeStageCodes(["UR-5", "1-7"])
+        var memory = FightStageMemory()
+        memory.remember("UR-5", clientID: fixture.client.id, accountID: fixture.account.id)
+        memory.markRecoveryRequired(clientID: fixture.client.id, accountID: fixture.account.id,
+                                    stage: "ONUR-5", temporaryStage: "1-7", at: fixture.now)
+        let store = FightStageMemoryStore(directories: fixture.directories)
+        try store.save(memory)
+        fixture.inspection = .regular("ON1-7")
+        fixture.inspectionDetail = "1-7"
+        let (_, calls) = await fixture.run([.init(result: command(), callbacks: noSanity)])
+        XCTAssertEqual(try calls.map { try parameters($0)["stage"] as? String }, ["UR-5"])
+        let saved = try store.load()
+        XCTAssertEqual(saved.stage(clientID: fixture.client.id, accountID: fixture.account.id), "UR-5")
+        XCTAssertEqual(saved.entries.first?.temporaryStage, "1-7")
+        XCTAssertEqual(saved.entries.first?.recoveryRequiredAt, fixture.now)
+    }
+
     func testUnexpectedSettlementAfterInspectionRemainsUnconfirmedWithoutLearningOrFallback() async throws {
         for kind in [FightKind.regular, .annihilation] {
             let fixture = try FightFixture()
@@ -979,7 +1078,9 @@ final class FightWorkflowTests: XCTestCase {
         let fixture = try FightFixture(priority: true)
         defer { fixture.cleanup() }
         fixture.plan.fight.stageStrategy = .rememberedRegular
-        fixture.inspection = .regular("PA-8")
+        try fixture.writeStageCodes(["PA-8"])
+        fixture.inspection = .regular("ONPA-8")
+        fixture.inspectionDetail = "PA-8"
         let callbacks = try settlementCallbacks(stage: "Annihilation", kind: .annihilation, weeklyProgress: [1800, 1800])
         let (report, calls) = await fixture.run([
             .init(result: command(), callbacks: callbacks), .init(result: command("Fight PA-8 2 times"))
