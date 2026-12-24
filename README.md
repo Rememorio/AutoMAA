@@ -14,60 +14,45 @@
 
 </div>
 
-AutoMAA 是原生 macOS 的 [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights) 工作流编排器。把客户端、账号和任务配置好后，它会依次启动游戏、执行日常、关闭客户端，再处理下一项；画面识别和游戏操作由 `maa-cli` 与 MaaCore 完成。
+博士，今天刷什么？早上收菜换班，晚上刷 `1-7`、逛信用商店，周一再把剿灭排到前面。把早晚两班各存成一套方案，手动点 ▶，或设好时间让它到点出发。
 
-## 能做什么
+AutoMAA 是 macOS 上的原生 [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights) 工作流编排器。它依次启动《明日方舟》客户端、切换账号、调用 `maa-cli` 执行任务，等游戏关闭、连接释放后再启动下一个客户端。MaaCore 负责画面识别和游戏操作。
 
-- **一份账号配置，多套日常方案。** 为同一批账号安排队列轮换或常规换班，分别选择任务、参数和执行对象。方案可从指定游戏日起优先剿灭，跨方案共享本周完成状态。
-- **按轮次执行与续跑。** 手动开始和每次定时都独立执行。选择“继续上次”可用现有理智补上最近一次没做完的任务，保留已完成的步骤和已记录的作战次数。理智不足的剿灭留待后续补打。在运行记录中选中账号，可查看各个任务的结果和对应日志。
-- **按顺序处理客户端与账号。** 当前客户端关闭、连接释放后，才启动下一个；支持自动切换账号的服务器可配置账号队列。
-- **手动运行，也能按周定时。** 每个方案独立设置星期和多个时段，每次触发开启新一轮。主 App 退出后仍可由后台 Runner 执行。可分别开启系统通知和[飞书群推送](https://rememorio.github.io/AutoMAA/guide/scheduling#飞书群推送)（v0.20.0-beta.4 起）。今日总览可按账号查看预计理智、回满时间、本周剿灭与方案下次定时。
+## 安排罗德岛的日常
 
-支持[理智作战、公开招募、基建、信用购物和奖励领取](https://rememorio.github.io/AutoMAA/tasks/)。任务可使用 MAA 推荐参数，也可在界面中自定义；基建提供队列轮换、常规换班和自定义排班。
+- **同一批账号可以用多套方案**，自由搭配[理智作战、公开招募、基建、信用与购物、领取奖励](https://rememorio.github.io/AutoMAA/tasks/)，每套方案单独选账号、排顺序、设参数。
+- **今日总览**显示预计理智、回满时间、本周剿灭进度和下次定时。每个方案可设多个时段，主 App 退出后也能[定时运行](https://rememorio.github.io/AutoMAA/guide/scheduling)。到点时请保持 Mac 唤醒、用户已登录。
+- 中途停了，点 **[继续上次](https://rememorio.github.io/AutoMAA/guide/workflow#继续未完成的任务)** 就会跳过已完成的任务，用现有理智补打。每周剿灭进度按账号在方案间共享，运行记录可查每个账号的关卡、掉落和提醒。
 
-## 使用前确认
+## 使用条件
 
-- **Apple Silicon Mac，macOS 14 或更高版本。**
-- **已安装 `maa-cli` 0.7.3 或更高版本、MaaCore 和识别资源。** AutoMAA 不内置这些组件；建议使用各组件的最新稳定版。
-- **已配置 PlayCover + MaaTools 的游戏客户端。** 这是 AutoMAA 当前支持的连接与客户端管理环境，其他 MAA 连接方式尚未接入。
-- **macOS 27.3 上请留意截图兼容性。** [v0.20.0-beta.4 预发布版](https://github.com/Rememorio/AutoMAA/releases/tag/v0.20.0-beta.4) 可选用[系统屏幕捕捉](https://rememorio.github.io/AutoMAA/troubleshooting/common#游戏有画面但无法识别)，需要支持命令行捕捉的 MaaCore。升级后请在“设置 → MAA 环境”检查录屏权限。
-- **运行方案前，结束其他 MAA 任务并关闭相关游戏客户端。** 已打开的目标客户端或被占用的连接端口会阻止整轮运行；AutoMAA 不会接管或关闭这些外部实例。
+- Apple Silicon Mac，macOS 14 或更高版本。
+- 单独安装 `maa-cli` 0.7.3+、MaaCore 和识别资源。
+- 通过 PlayCover + MaaTools 连接游戏。使用 macOS 27.3 时先查看[截图兼容性说明](https://rememorio.github.io/AutoMAA/troubleshooting/common#游戏有画面但无法识别)。
 
-官服、Bilibili、繁中服和韩服支持多账号切换；韩服需要 MaaCore v6.16.8 或更高版本。国际服、日服使用游戏当前已登录的单个账号。具体配置见[首次配置](https://rememorio.github.io/AutoMAA/guide/getting-started#添加账号)。
+官服、Bilibili、繁中服和韩服支持自动切换账号，韩服需要 MaaCore v6.16.8+。国际服和日服使用游戏当前登录的单个账号。
 
-首次运行请有人值守。AutoMAA 不保存游戏密码，也不处理验证码、协议确认或游戏包体更新；遇到需要人工处理的情况会停止或跳过对应客户端。定时运行需要用户保持登录、Mac 唤醒，详见[定时条件](https://rememorio.github.io/AutoMAA/guide/scheduling)。
+## 第一次运行
 
-## 开始使用
+1. 按[安装指南](https://rememorio.github.io/AutoMAA/guide/installation)准备环境，下载并校验 DMG，将 AutoMAA 拖入“应用程序”。当前安装包采用临时签名，尚未经过 Apple 公证。若被拦截，在 Finder 中右键选“打开”，仍被拦截时按[首次打开说明](https://rememorio.github.io/AutoMAA/guide/installation#处理-apple-无法验证-提示)前往“系统设置 → 隐私与安全性 → 仍要打开”。
+2. 手动完成游戏更新、登录和必要确认，记下 MaaTools 地址，退出游戏并结束其他 MAA 任务。
+3. 按[首次配置](https://rememorio.github.io/AutoMAA/guide/getting-started)添加一个客户端和账号。选好方案，核对执行账号与资源消耗，点 ▶ 开始。第一次请在场观察，结束后到“运行记录”查看结果。
 
-1. 按[安装指南](https://rememorio.github.io/AutoMAA/guide/installation)准备 MAA 与游戏连接环境，从 [Releases](https://github.com/Rememorio/AutoMAA/releases/latest) 下载 DMG，将 AutoMAA 拖入“应用程序”。
-2. 在“设置 → MAA 环境”检测环境，在“客户端与账号”中自动发现或手动选择 PlayCover 游戏应用，检查配置后添加账号。
-3. 选择“轻量日常”或“完整日常”模板，确认执行对象、任务和参数。回到总览处理运行检查，再手动跑通一次。
-4. 在“运行记录”确认结果，稳定后按需启用方案定时。
-
-当前安装包使用临时代码签名，尚未经过 Apple 公证。如首次打开被拦截，确认下载来源和校验值后，在 Finder 中右键选择“打开”；仍被拦截时使用“系统设置 → 隐私与安全性 → 仍要打开”。[详细步骤与校验方法](https://rememorio.github.io/AutoMAA/guide/installation#处理-apple-无法验证-提示)。
-
-## 按需查阅
-
-| 你想做什么 | 文档 |
-| --- | --- |
-| 配好第一个客户端和方案 | [首次配置](https://rememorio.github.io/AutoMAA/guide/getting-started) |
-| 调整任务、安排定时、理解续跑 | [任务配置](https://rememorio.github.io/AutoMAA/tasks/) · [每周定时](https://rememorio.github.io/AutoMAA/guide/scheduling) · [执行流程](https://rememorio.github.io/AutoMAA/guide/workflow) |
-| 处理连接、账号或更新问题 | [常见问题](https://rememorio.github.io/AutoMAA/troubleshooting/common) |
-| 备份配置或了解数据使用 | [数据与配置](https://rememorio.github.io/AutoMAA/reference/configuration) · [安全与隐私](https://rememorio.github.io/AutoMAA/reference/safety) |
+[常见问题](https://rememorio.github.io/AutoMAA/troubleshooting/common) · [更新应用与 MAA](https://rememorio.github.io/AutoMAA/guide/updates) · [备份配置](https://rememorio.github.io/AutoMAA/reference/configuration#备份与恢复) · [安全与隐私](https://rememorio.github.io/AutoMAA/reference/safety)
 
 ## 参与贡献
 
-欢迎报告问题、改进文档和提交代码。Bug 报告请附复现步骤、“设置 → 关于”中复制的诊断信息，以及已脱敏的相关日志；安全漏洞请使用[私密报告](./SECURITY.md)。
+欢迎[提问、报错或提建议](https://github.com/Rememorio/AutoMAA/issues/new/choose)。报错时请附复现步骤、“设置 → 关于”里复制的诊断信息和已脱敏的相关日志。安全问题请[私密报告](./SECURITY.md)。
 
-从源码构建见[开发指南](https://rememorio.github.io/AutoMAA/development/)，提交 Pull Request 前请阅读 [CONTRIBUTING.md](./CONTRIBUTING.md)。版本变化记录在 [CHANGELOG.md](./CHANGELOG.md)。
+[从源码构建](https://rememorio.github.io/AutoMAA/development/) · [贡献指南](./CONTRIBUTING.md) · [更新日志](./CHANGELOG.md)
 
 ## 致谢与许可证
 
-- [MAA / MaaCore](https://github.com/MaaAssistantArknights/MaaAssistantArknights)：任务协议、识别资源与游戏自动化能力。
-- [maa-cli](https://github.com/MaaAssistantArknights/maa-cli)：命令行入口、Core 与资源管理。
-- [MaaMacGui](https://github.com/MaaAssistantArknights/MaaMacGui)：macOS 交互设计与部分推荐值的参考。
-- [PlayCover](https://github.com/PlayCover/PlayCover) 与 MaaTools 贡献者：当前游戏连接环境的基础。
+- [MAA / MaaCore](https://github.com/MaaAssistantArknights/MaaAssistantArknights) 提供任务协议、识别资源与游戏自动化能力。
+- [maa-cli](https://github.com/MaaAssistantArknights/maa-cli) 提供命令行入口，管理 Core 与资源。
+- [MaaMacGui](https://github.com/MaaAssistantArknights/MaaMacGui) 为 macOS 交互设计与部分推荐值提供参考。
+- [PlayCover](https://github.com/PlayCover/PlayCover) 与 MaaTools 贡献者提供当前的游戏连接环境。
 
-AutoMAA 是独立社区项目，与 MAA 官方、鹰角网络、Hypergryph、Yostar 或《明日方舟》运营方均无隶属、合作或背书关系。上述第三方项目各自的许可证和用户协议仍然适用。
+AutoMAA 是独立社区项目，与 MAA 官方及《明日方舟》各运营方无隶属、合作或背书关系。各上游项目适用各自的许可证和用户协议。
 
-源代码与文档采用 [MIT License](./LICENSE)。**Logo、应用图标、总览插画与宣传视觉资产不属于 MIT 授权范围**：Logo、图标与总览插画为艾雅法拉的非官方二次创作，并非 MAA 官方 Logo；角色名称、形象及相关知识产权归原权利人所有。视觉资产仅用于识别和介绍本项目，完整说明见 [Assets/README.md](./Assets/README.md)。
+源代码与文档采用 [MIT License](./LICENSE)。**Logo、应用图标、总览插画与宣传视觉资产不属于 MIT 授权范围**，仅用于识别和介绍本项目。Logo、图标与总览插画为艾雅法拉的非官方二次创作，角色相关权利归原权利人所有。详见[视觉资产说明](./Assets/README.md)。

@@ -22,7 +22,7 @@ export default defineConfig({
       "meta",
       {
         property: "og:description",
-        content: "可靠、可配置、可恢复的 macOS MAA 多客户端工作流",
+        content: "用 MAA 在 Mac 上安排《明日方舟》多账号日常，按时作战、换班和领奖。",
       },
     ],
     ["meta", { property: "og:image:alt", content: "AutoMAA Logo" }],
@@ -32,7 +32,7 @@ export default defineConfig({
       "meta",
       {
         name: "twitter:description",
-        content: "可靠、可配置、可恢复的 macOS MAA 多客户端工作流",
+        content: "用 MAA 在 Mac 上安排《明日方舟》多账号日常，按时作战、换班和领奖。",
       },
     ],
     ["meta", { name: "twitter:image", content: "https://rememorio.github.io/AutoMAA/og.png" }],
@@ -68,7 +68,7 @@ export default defineConfig({
       {
         text: "日常使用",
         items: [
-          { text: "理解执行流程", link: "/guide/workflow" },
+          { text: "执行流程与续跑", link: "/guide/workflow" },
           { text: "每周定时运行", link: "/guide/scheduling" },
           { text: "更新应用与 MAA", link: "/guide/updates" },
         ],
@@ -77,7 +77,7 @@ export default defineConfig({
         text: "任务配置",
         collapsed: true,
         items: [
-          { text: "选择任务与参数", link: "/tasks/" },
+          { text: "任务与参数怎么选", link: "/tasks/" },
           { text: "理智作战", link: "/tasks/fight" },
           { text: "公开招募", link: "/tasks/recruit" },
           { text: "基建", link: "/tasks/infrast" },
@@ -91,7 +91,7 @@ export default defineConfig({
           { text: "常见问题", link: "/troubleshooting/common" },
           { text: "游戏更新与人工处理", link: "/troubleshooting/game-update" },
           { text: "数据与配置", link: "/reference/configuration" },
-          { text: "安全与隐私边界", link: "/reference/safety" },
+          { text: "安全与隐私", link: "/reference/safety" },
         ],
       },
       {

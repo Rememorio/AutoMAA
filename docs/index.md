@@ -2,7 +2,7 @@
 layout: home
 markdownStyles: false
 title: AutoMAA
-description: macOS 上的 MAA 工作流编排器。配置客户端、账号与自动化方案，安排任务顺序和时间。
+description: 在 Mac 上用 MAA 安排《明日方舟》多账号日常，按时作战、换班、领奖，中断后继续。
 ---
 
 <div class="home-shell">
@@ -10,7 +10,7 @@ description: macOS 上的 MAA 工作流编排器。配置客户端、账号与�
     <div class="home-intro-copy">
       <h1 id="home-title">AutoMAA</h1>
       <p class="home-purpose">macOS 上的 MAA 工作流编排器</p>
-      <p class="home-description">把客户端、账号与任务编成方案，<br class="home-desktop-break" />按顺序运行，随时回看结果。</p>
+      <p class="home-description">博士，今天的理智花在哪儿？<br class="home-desktop-break" />选好账号和关卡，作战、换班、领奖一趟跑完。</p>
       <div class="home-actions">
         <a class="home-action home-action-primary" href="./guide/installation">下载与安装<span aria-hidden="true">→</span></a>
         <a class="home-action home-action-secondary" href="./guide/getting-started">首次配置<span aria-hidden="true">→</span></a>
@@ -33,24 +33,24 @@ description: macOS 上的 MAA 工作流编排器。配置客户端、账号与�
 
   <section class="home-capabilities" aria-label="核心能力">
     <article>
-      <h2>方案配一次，日常重复用</h2>
-      <p>客户端与账号只配置一次。轻量日常、完整日常和每周剿灭可以各用一套任务与参数。</p>
+      <h2>早上换班，晚上刷材料</h2>
+      <p>同一批账号可以参加多套方案。早上用游戏里的预设队列换班，晚上刷 1-7，顺路逛逛信用商店。</p>
       <a href="./tasks/">配置任务与参数<span aria-hidden="true"> →</span></a>
     </article>
     <article>
-      <h2>按顺序运行，按时间开始</h2>
-      <p>客户端依次运行，关闭并释放连接后才切换下一个。每套方案都能单独安排定时。</p>
+      <h2>多个账号，按顺序出发</h2>
+      <p>给每套方案选好星期和时间。到点依次处理各个账号，当前客户端关闭并释放连接后再启动下一个。</p>
       <a href="./guide/scheduling">安排每周定时<span aria-hidden="true"> →</span></a>
     </article>
     <article>
-      <h2>有进度，也有结果</h2>
-      <p>每个方案都记住本轮已完成的步骤。中途可安全停止，结束后查看结果与待处理事项。</p>
+      <h2>中断后，接着上次跑</h2>
+      <p>点“继续上次”补完剩下的任务。想看看今天收了多少固源岩？在运行记录里选中账号就能查掉落。</p>
       <a href="./guide/workflow">了解执行与续跑<span aria-hidden="true"> →</span></a>
     </article>
   </section>
 
   <nav class="home-resources" aria-label="帮助与项目">
-    <a href="./guide/scheduling#飞书群推送">飞书群推送（v0.20.0-beta.4）</a>
+    <a href="./guide/scheduling#飞书群推送">飞书群推送（预发布版 v0.20.0-beta.4）</a>
     <a href="https://github.com/Rememorio/AutoMAA/blob/v0.19.0/docs/guide/scheduling.md">v0.19.0 通知指南</a>
     <a href="./troubleshooting/common">常见问题</a>
     <a href="./development/">参与开发</a>
