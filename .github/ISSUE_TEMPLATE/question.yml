@@ -6,9 +6,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        提问前请先查看[使用文档与常见问题](https://rememorio.github.io/AutoMAA/troubleshooting/common)，并搜索现有 Issue。
+        博士想完成哪项日常？写下你点了什么、看到了什么。也可以先查[常见问题](https://rememorio.github.io/AutoMAA/troubleshooting/common)。
 
-        画面识别、关卡导航和干员操作由 MAA / MaaCore 提供，请到 [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights/issues/new/choose) 寻求帮助；安全漏洞请使用[私密安全报告](https://github.com/Rememorio/AutoMAA/security/advisories/new)。
+        涉及账号泄露或安全漏洞，请使用[私密安全报告](https://github.com/Rememorio/AutoMAA/security/advisories/new)。
 
   - type: dropdown
     id: area
@@ -20,7 +20,7 @@ body:
         - 客户端与账号配置
         - 自动化方案与任务参数
         - 定时运行与完成记录
-        - 活动记录与问题诊断
+        - 运行记录与问题诊断
         - AutoMAA 更新
         - 其他
     validations:
@@ -46,7 +46,7 @@ body:
     id: diagnostics
     attributes:
       label: 版本与环境
-      description: 如果问题与本机环境有关，可粘贴“关于 AutoMAA”复制的诊断信息；不要上传完整配置或整个数据目录。
+      description: 环境问题可附上“设置 → 关于 → 复制诊断信息”的内容。请勿上传完整配置或数据目录。
       placeholder: |
         AutoMAA: v... (build ...)
         macOS: Version ...

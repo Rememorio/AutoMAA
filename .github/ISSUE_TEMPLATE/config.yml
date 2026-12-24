@@ -5,7 +5,7 @@ contact_links:
     about: 安装、配置、定时、游戏更新和常见故障请先从这里排查。
   - name: MAA 识别与关卡适配问题
     url: https://github.com/MaaAssistantArknights/MaaAssistantArknights/issues/new/choose
-    about: 画面识别、关卡导航和干员操作由 MAA / MaaCore 提供，请向上游反馈。
+    about: 能在 MAA 单独复现的画面识别、关卡导航或干员操作问题，可直接向 MAA 反馈。
   - name: 私密报告安全漏洞
     url: https://github.com/Rememorio/AutoMAA/security/advisories/new
     about: 可能泄露账号信息、连接错误对象或绕过安全边界的问题请勿公开提交。

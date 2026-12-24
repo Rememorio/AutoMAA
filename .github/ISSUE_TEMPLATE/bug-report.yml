@@ -1,27 +1,27 @@
 name: Bug 报告
-description: 报告可以复现的 AutoMAA 行为异常或回归
+description: 报告运行异常、报错或更新后出现的问题
 title: "bug: "
 labels: ["bug", "needs-triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        感谢反馈。请先搜索现有 Issue，并查看[常见问题](https://rememorio.github.io/AutoMAA/troubleshooting/common)。
+        请描述卡在哪一步，来源不明也可以提交。能在 MAA 单独复现的识别问题，可直接反馈给 [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights/issues/new/choose)。
 
-        画面识别、关卡导航和干员操作由 MAA / MaaCore 提供，请向 [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights/issues/new/choose) 反馈；可能泄露账号信息或破坏安全边界的漏洞请使用[私密安全报告](https://github.com/Rememorio/AutoMAA/security/advisories/new)。
+        涉及账号泄露、误操作其他账号或安全漏洞，请改用[私密安全报告](https://github.com/Rememorio/AutoMAA/security/advisories/new)。
 
   - type: dropdown
     id: area
     attributes:
       label: 问题区域
-      description: 请选择最接近的一项，维护者可以在确认后调整分类。
+      description: 选最接近的一项，拿不准就选“其他”。
       options:
         - 安装、启动或 AutoMAA 更新
         - 配置与界面
         - 客户端或账号编排
         - 任务参数生成与 MAA 调用
         - 定时运行与完成记录
-        - 活动记录与诊断日志
+        - 运行记录与诊断日志
         - 文档
         - 其他
     validations:
@@ -31,9 +31,9 @@ body:
     id: diagnostics
     attributes:
       label: 版本与环境
-      description: 可直接粘贴“关于 AutoMAA”复制的诊断信息；旧版本请手动填写 AutoMAA、macOS、芯片、maa-cli 与 MaaCore 版本
+      description: 请粘贴“设置 → 关于 → 复制诊断信息”的内容。旧版可按下方示例手动填写。
       placeholder: |
-        AutoMAA: v0.3.1 (build ...)
+        AutoMAA: v... (build ...)
         macOS: Version ...
         架构: arm64
         maa-cli v...
@@ -53,7 +53,7 @@ body:
     id: steps
     attributes:
       label: 复现步骤
-      description: 从可重复问题的最小起点开始；不要粘贴完整配置或账号信息。
+      description: 从打开哪个页面开始写，列出触发问题的操作。偶发问题可以描述上次发生时的经过。
       placeholder: |
         1. 打开 …
         2. 配置 …
@@ -87,16 +87,14 @@ body:
     id: logs
     attributes:
       label: 已脱敏的日志或截图
-      description: 可直接拖入附件。AutoMAA 会尽力遮盖敏感字段，但提交前仍请人工检查；不要上传完整配置或整个数据目录。
+      description: 请截取出错步骤附近的几行日志或相关画面，避免上传完整配置和数据目录。
 
   - type: checkboxes
     id: confirmation
     attributes:
       label: 提交前确认
       options:
-        - label: 我已经搜索现有 Issue，并确认这不是同一问题的重复报告。
+        - label: 我已搜索现有 Issue。
           required: true
         - label: 我已经从文字、截图和附件中移除账号、账号片段、手机号、邮箱、密码、验证码、令牌和私人路径。
-          required: true
-        - label: 我确认问题发生在 AutoMAA 的编排、配置、运行、定时、日志、更新或交互范围内，而不是单纯的 MAA 识别或关卡适配问题。
           required: true
