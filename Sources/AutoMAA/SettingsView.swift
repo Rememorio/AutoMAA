@@ -144,6 +144,9 @@ struct SettingsView: View {
             )
             .disabled(model.isRequestingNotificationAuthorization)
             notificationAuthorizationRow
+            ForEach(PushProvider.all) { provider in
+                PushSettingsRow(provider: provider)
+            }
         }
     }
 
@@ -395,7 +398,7 @@ struct SettingsView: View {
                         .textSelection(.enabled)
                 }
                 ActionTextButton(title: "打开日志目录", symbol: "doc.text.magnifyingglass") { NSWorkspace.shared.open(model.directories.logs) }
-                Text("配置、断点和运行记录保存在本机。AutoMAA 不保存游戏密码或验证码。应用联网用于更新和读取说明。")
+                Text("配置、断点和运行记录保存在本机。AutoMAA 不保存游戏密码或验证码。联网用于检查更新、读取说明和发送已开启的消息推送。")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

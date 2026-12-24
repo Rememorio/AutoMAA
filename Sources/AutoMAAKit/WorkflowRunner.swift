@@ -155,6 +155,7 @@ struct MAACommandTimeoutPolicy: Sendable, Equatable {
 @MainActor
 public final class WorkflowRunner {
     public typealias EventSink = @MainActor @Sendable (RunnerEvent) -> Void
+    public typealias SignalSink = @MainActor @Sendable (WorkflowSignal) -> Void
     public typealias UpdateProgressSink = @MainActor @Sendable (UpdateProgress?) -> Void
     public typealias NoticeSink = @MainActor @Sendable ([WorkflowNotice], UUID) async -> NotificationDeliveryResult
 
@@ -273,13 +274,15 @@ public final class WorkflowRunner {
         request: WorkflowRunRequest = .newRound,
         retryStep: WorkflowStep? = nil,
         reviewedFight: FightRecoveryItem? = nil,
-        includingUncertainFights: [FightRecoveryItem] = []
+        includingUncertainFights: [FightRecoveryItem] = [],
+        signal: SignalSink? = nil
     ) async -> WorkflowReport {
         let runID = UUID()
         let control = WorkflowRunControl(directories: directories)
         let task = Task {
             await runWorkflow(configuration, planID: planID, request: request, retryStep: retryStep ?? reviewedFight?.step,
-                              reviewedFight: reviewedFight, includingUncertainFights: includingUncertainFights, runID: runID)
+                              reviewedFight: reviewedFight, includingUncertainFights: includingUncertainFights,
+                              runID: runID, signal: signal)
         }
         let monitor = Task {
             while !Task.isCancelled {
@@ -299,6 +302,7 @@ public final class WorkflowRunner {
         }
         monitor.cancel()
         await monitor.value
+        signal?(.finished(RunDigest(runID: runID, planID: planID, report: report, finishedAt: now())))
         return report
     }
 
@@ -309,7 +313,8 @@ public final class WorkflowRunner {
         retryStep: WorkflowStep?,
         reviewedFight: FightRecoveryItem?,
         includingUncertainFights: [FightRecoveryItem],
-        runID: UUID
+        runID: UUID,
+        signal: SignalSink?
     ) async -> WorkflowReport {
         var report = WorkflowReport()
         guard currentRunID == nil else {
@@ -490,6 +495,7 @@ public final class WorkflowRunner {
         if !Task.isCancelled, !pendingClients.isEmpty, pendingClients.allSatisfy(\.usesSystemScreenCapture),
            !hasScreenCaptureAccess() {
             let reason = "未获得录屏权限，未启动游戏。\(ScreenCaptureAccess.guidance)"
+            report.blocker = .screenCapturePermission
             report.fatalError = reason
             report.unexecutedSteps = totalSteps - activeClients.reduce(0) { count, client in
                 count + completedStepCount(plan: plan, client: client, state: state)
@@ -514,8 +520,9 @@ public final class WorkflowRunner {
                 emit(.cancelled, "流程已取消，未启动游戏", 1, .warning, runSummary: report.runSummary)
             } else {
                 report.fatalError = error.localizedDescription
+                report.blocker = WorkflowStartBlocker(error: error)
                 emit(.failed, "运行前检查未通过，未接管或关闭游戏：\(error.localizedDescription)", 0, .error,
-                     startBlocker: WorkflowStartBlocker(error: error))
+                     startBlocker: report.blocker)
             }
             return report
         }
@@ -579,13 +586,20 @@ public final class WorkflowRunner {
             return false
         }
 
+        let targets = activeClients.flatMap { client in
+            client.accounts.filter(plan.includes).map { (client, $0) }
+        }
+        report.accounts = targets.map { _ in RunDigest.Account(total: plan.enabledTasks.count) }
+        signal?(.started(runID: runID, at: runDate, accountCount: targets.count))
+        var accountOffset = 0
         clientLoop: for client in activeClients {
             if Task.isCancelled {
                 report.cancelled = true
                 break
             }
-            guard canContinueGameDay(client) else { continue }
             let activeAccounts = client.accounts.filter(plan.includes)
+            defer { accountOffset += activeAccounts.count }
+            guard canContinueGameDay(client) else { continue }
             let clientStepCount = activeAccounts.count * plan.enabledTasks.count
             if clientStepCount == 0 {
                 emit(.runningTask, "\(clientText(client))没有待执行任务，未启动", Double(visitedSteps) / Double(totalSteps), .info, client: client)
@@ -615,6 +629,21 @@ public final class WorkflowRunner {
                      Double(visitedSteps) / Double(totalSteps), .warning, client: client)
                 continue
             }
+            func recordIntervention(_ error: Error, at index: Int? = nil, excludingSteps: Int = 0) -> InterventionScope {
+                let account = index.map { activeAccounts[$0] }
+                let intervention = manualIntervention(for: error, client: client, account: account)
+                let start = index ?? 0
+                let affected = intervention.scope == .client ? activeAccounts[start...] : activeAccounts[start...start]
+                for i in affected.indices {
+                    report.accounts[accountOffset + i].attention = intervention.attention
+                }
+                let impact = interventionImpact(accounts: affected, excludingSteps: excludingSteps,
+                                                plan: plan, client: client, state: state)
+                appendIntervention(intervention, impact: impact, visitedSteps: &visitedSteps, totalSteps: totalSteps,
+                                   report: &report, client: client, account: account)
+                return intervention.scope
+            }
+
             do {
                 try await launch(client, configuredClients: configuration.clients)
             } catch {
@@ -635,23 +664,9 @@ public final class WorkflowRunner {
                     emit(.failed, error.localizedDescription, Double(visitedSteps) / Double(totalSteps), .error, client: client)
                     break
                 }
-                let intervention = manualIntervention(for: error, client: client)
-                let completedBeforeLaunch = completedClientSteps
-                report.skippedSteps += completedBeforeLaunch
-                visitedSteps += completedBeforeLaunch
-                appendIntervention(
-                    intervention,
-                    impact: interventionImpact(
-                        accounts: activeAccounts[...],
-                        plan: plan,
-                        client: client,
-                        state: state
-                    ),
-                    visitedSteps: &visitedSteps,
-                    totalSteps: totalSteps,
-                    report: &report,
-                    client: client
-                )
+                report.skippedSteps += completedClientSteps
+                visitedSteps += completedClientSteps
+                _ = recordIntervention(error)
                 do {
                     if ownedClients[client.id] != nil {
                         try await close(client, configuration: configuration)
@@ -666,6 +681,7 @@ public final class WorkflowRunner {
 
             var stopAfterClosingClient = false
             accountLoop: for (accountIndex, account) in activeAccounts.enumerated() {
+                let ordinal = accountOffset + accountIndex
                 if Task.isCancelled {
                     report.cancelled = true
                     stopAfterClosingClient = true
@@ -706,25 +722,7 @@ public final class WorkflowRunner {
                         emit(.failed, error.localizedDescription, Double(visitedSteps) / Double(totalSteps), .error, client: client)
                         break clientLoop
                     }
-                    let intervention = manualIntervention(for: error, client: client, account: account)
-                    let impactedAccounts = intervention.scope == .client
-                        ? activeAccounts[accountIndex...]
-                        : activeAccounts[accountIndex...accountIndex]
-                    appendIntervention(
-                        intervention,
-                        impact: interventionImpact(
-                            accounts: impactedAccounts,
-                            plan: plan,
-                            client: client,
-                            state: state
-                        ),
-                        visitedSteps: &visitedSteps,
-                        totalSteps: totalSteps,
-                        report: &report,
-                        client: client,
-                        account: account
-                    )
-                    if intervention.scope == .client { break accountLoop }
+                    if recordIntervention(error, at: accountIndex) == .client { break accountLoop }
                     continue
                 }
 
@@ -794,7 +792,10 @@ public final class WorkflowRunner {
                             stopAfterClosingClient = true
                             break accountLoop
                         }
-                        if state.fightResults?[key]?.status != .unconfirmed { report.failedSteps += 1 }
+                        if state.fightResults?[key]?.status != .unconfirmed {
+                            report.failedSteps += 1
+                            report.accounts[ordinal].failed = true
+                        }
                         visitedSteps += 1
                         emit(
                             .runningTask,
@@ -805,30 +806,13 @@ public final class WorkflowRunner {
                             account: account,
                             task: task
                         )
-                        let intervention = manualIntervention(for: error, client: client, account: account)
-                        let impactedAccounts = intervention.scope == .client
-                            ? activeAccounts[accountIndex...]
-                            : activeAccounts[accountIndex...accountIndex]
-                        appendIntervention(
-                            intervention,
-                            impact: interventionImpact(
-                                accounts: impactedAccounts,
-                                excludingSteps: 1,
-                                plan: plan,
-                                client: client,
-                                state: state
-                            ),
-                            visitedSteps: &visitedSteps,
-                            totalSteps: totalSteps,
-                            report: &report,
-                            client: client,
-                            account: account
-                        )
-                        if intervention.scope == .client { break accountLoop }
+                        if recordIntervention(error, at: accountIndex, excludingSteps: 1) == .client { break accountLoop }
                         break taskLoop
                     }
                     report.notices.append(contentsOf: outcome.notices)
                     if !outcome.notices.isEmpty {
+                        signal?(.recruitment(account: ordinal + 1, highestRarity: outcome.notices.compactMap(\.recruitRarity).max(),
+                                            count: outcome.notices.count))
                         let delivered = if let noticeSink {
                             await noticeSink(outcome.notices, plan.id).wasDelivered
                         } else {
@@ -892,6 +876,7 @@ public final class WorkflowRunner {
                         }
                     } else {
                         report.failedSteps += 1
+                        report.accounts[ordinal].failed = true
                         if outcome.fightResult == nil {
                             emit(
                                 .runningTask,
@@ -924,26 +909,7 @@ public final class WorkflowRunner {
                                     emit(.failed, error.localizedDescription, Double(visitedSteps) / Double(totalSteps), .error, client: client)
                                     break clientLoop
                                 }
-                                let intervention = manualIntervention(for: error, client: client, account: account)
-                                let impactedAccounts = intervention.scope == .client
-                                    ? activeAccounts[accountIndex...]
-                                    : activeAccounts[accountIndex...accountIndex]
-                                appendIntervention(
-                                    intervention,
-                                    impact: interventionImpact(
-                                        accounts: impactedAccounts,
-                                        excludingSteps: 1,
-                                        plan: plan,
-                                        client: client,
-                                        state: state
-                                    ),
-                                    visitedSteps: &visitedSteps,
-                                    totalSteps: totalSteps,
-                                    report: &report,
-                                    client: client,
-                                    account: account
-                                )
-                                if intervention.scope == .client { break accountLoop }
+                                if recordIntervention(error, at: accountIndex, excludingSteps: 1) == .client { break accountLoop }
                                 break taskLoop
                             }
                         } else {
@@ -966,19 +932,28 @@ public final class WorkflowRunner {
         }
 
         if Task.isCancelled { report.cancelled = true }
-        let completedSteps = activeClients.reduce(0) { partial, client in
-            partial + completedStepCount(plan: plan, client: client, state: state)
-        }
-        for client in activeClients {
-            for account in client.accounts.filter(plan.includes) where plan.enabledTasks.contains(.fight) {
-                let key = checkpointKey(plan: plan, client: client, account: account, task: .fight)
+        var completedSteps = 0
+        for (index, (client, account)) in targets.enumerated() {
+            for task in plan.enabledTasks {
+                let key = checkpointKey(plan: plan, client: client, account: account, task: task)
+                if state.isResolved(key) {
+                    completedSteps += 1
+                    report.accounts[index].resolved += 1
+                }
+                guard task == .fight else { continue }
                 let result = state.fightResults?[key]
-                if state.needsFightConfirmation(key) { report.unconfirmedSteps += 1 }
+                if state.needsFightConfirmation(key) {
+                    report.unconfirmedSteps += 1
+                    report.accounts[index].unconfirmed = true
+                }
                 if result?.status == .unnecessary { report.unnecessarySteps += 1 }
                 if result?.status == .manuallyHandled { report.manuallyHandledSteps += 1 }
                 if weeklyAnnihilation.status(for: plan.fight.weeklyAnnihilation, client: client, accountID: account.id, at: now()) == .pending {
                     report.pendingWeeklyAnnihilation += 1
                 }
+            }
+            if report.accounts[index].resolved == report.accounts[index].total {
+                report.accounts[index].attention = nil
             }
         }
         report.unexecutedSteps = max(0, totalSteps - completedSteps - report.failedSteps - report.unconfirmedSteps)
@@ -1724,7 +1699,8 @@ public final class WorkflowRunner {
 
     private func requireCaptureAccess(_ client: ClientConfiguration) throws {
         guard canCapture(client) else {
-            throw ManualInterventionError(scope: .client, reason: "未获得录屏权限", guidance: ScreenCaptureAccess.guidance)
+            throw ManualInterventionError(scope: .client, reason: "未获得录屏权限", guidance: ScreenCaptureAccess.guidance,
+                                          attention: .screenCapture)
         }
     }
 
@@ -1881,7 +1857,8 @@ public final class WorkflowRunner {
             scope: diagnosis.scope,
             reason: "\(accountText(account))准备失败",
             guidance: diagnosis.guidance,
-            details: commandFailureDetails(lastResult)
+            details: commandFailureDetails(lastResult),
+            attention: diagnosis.attention
         )
     }
 
@@ -2656,7 +2633,8 @@ public final class WorkflowRunner {
             guidance: recoveredBeforeFailure
                 ? "客户端自动重启后仍未恢复，可能停在网络、登录、更新或异常弹窗页面；请手动进入一次主界面"
                 : "客户端状态已不可靠；请手动检查网络、登录、更新或异常弹窗",
-            details: timeoutDetails(timeout: timeout, output: details)
+            details: timeoutDetails(timeout: timeout, output: details),
+            attention: .timeout
         )
     }
 
@@ -2859,7 +2837,8 @@ public final class WorkflowRunner {
             return .init(
                 scope: .account,
                 reason: reason,
-                guidance: "请补充唯一账号片段；其他账号仍会继续执行"
+                guidance: "请补充唯一账号片段；其他账号仍会继续执行",
+                attention: .account
             )
         case .appNotFound:
             return .init(
@@ -2877,7 +2856,8 @@ public final class WorkflowRunner {
             return .init(
                 scope: .client,
                 reason: reason,
-                guidance: "游戏可能停在大版本更新、协议确认、登录或维护页面，请手动处理"
+                guidance: "游戏可能停在大版本更新、协议确认、登录或维护页面，请手动处理",
+                attention: .timeout
             )
         case .launchFailed:
             return .init(

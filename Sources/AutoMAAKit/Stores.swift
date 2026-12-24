@@ -83,6 +83,10 @@ public struct ConfigurationStore: Sendable {
             try save(configuration)
             return configuration
         }
+        return try readExisting()
+    }
+
+    func readExisting() throws -> AppConfiguration {
         let data = try Data(contentsOf: directories.configuration)
         let version = try Self.decoder.decode(VersionProbe.self, from: data)
         guard version.schemaVersion == AppConfiguration.currentSchemaVersion else {

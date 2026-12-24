@@ -595,6 +595,16 @@ public enum ConfigurationDisplayName {
 
 public struct NotificationConfiguration: Codable, Equatable, Sendable {
     public var importantEventsEnabled: Bool
+    private var channels: [String: PushSettings]?
+
+    public subscript(_ provider: PushProvider) -> PushSettings? {
+        get { channels?[provider.id] }
+        set {
+            var updated = channels ?? [:]
+            updated[provider.id] = newValue
+            channels = updated.isEmpty ? nil : updated
+        }
+    }
 
     public init(importantEventsEnabled: Bool = false) {
         self.importantEventsEnabled = importantEventsEnabled
@@ -969,6 +979,8 @@ public struct WorkflowNotice: Equatable, Sendable {
 }
 
 public struct WorkflowReport: Sendable {
+    public internal(set) var accounts: [RunDigest.Account] = []
+    public internal(set) var blocker: WorkflowStartBlocker?
     public var succeededSteps: Int
     public var failedSteps: Int
     public var skippedSteps: Int

@@ -58,6 +58,7 @@ enum InterventionScope: Equatable {
 struct StartupFailureDiagnosis: Equatable {
     let scope: InterventionScope
     let guidance: String
+    var attention: RunDigest.Attention = .client
 }
 
 enum StartupCommandOutcome: Equatable {
@@ -161,7 +162,8 @@ enum StartupFailureClassifier {
 
     static let gameDataUpdateDiagnosis = StartupFailureDiagnosis(
         scope: .client,
-        guidance: "游戏可能仍在下载或解压更新数据，请手动等待更新完成并进入一次主界面，再继续未完成任务"
+        guidance: "游戏可能仍在下载或解压更新数据，请手动等待更新完成并进入一次主界面，再继续未完成任务",
+        attention: .update
     )
 
     static func diagnose(output: String, hasAccountSelector: Bool) -> StartupFailureDiagnosis {
@@ -199,7 +201,8 @@ enum StartupFailureClassifier {
         ]) {
             return .init(
                 scope: .account,
-                guidance: "请检查该账号的唯一匹配片段和当前登录状态；其他账号仍会继续执行"
+                guidance: "请检查该账号的唯一匹配片段和当前登录状态；其他账号仍会继续执行",
+                attention: .account
             )
         }
         if isMAACoreInitializationFailure(value) {
@@ -214,7 +217,8 @@ enum StartupFailureClassifier {
         ]) {
             return .init(
                 scope: .client,
-                guidance: "疑似游戏大版本更新或资源版本不匹配，请手动更新游戏包体并进入一次主界面"
+                guidance: "疑似游戏大版本更新或资源版本不匹配，请手动更新游戏包体并进入一次主界面",
+                attention: .update
             )
         }
         if containsAny(value, [
@@ -226,14 +230,16 @@ enum StartupFailureClassifier {
         if containsAny(value, ["maintenance", "server is closed", "维护中", "服务器维护", "停服维护"]) {
             return .init(
                 scope: .client,
-                guidance: "游戏可能正在维护，请稍后手动确认"
+                guidance: "游戏可能正在维护，请稍后手动确认",
+                attention: .maintenance
             )
         }
         if containsAny(value, ["login", "sign in", "authentication", "captcha", "verification",
                               "登录", "重新认证", "用户协议", "验证码", "身份验证"]) {
             return .init(
                 scope: .client,
-                guidance: "游戏可能停在登录、协议确认或身份验证页面，请手动处理后再运行"
+                guidance: "游戏可能停在登录、协议确认或身份验证页面，请手动处理后再运行",
+                attention: .login
             )
         }
         return nil
@@ -245,12 +251,15 @@ enum StartupFailureClassifier {
 }
 
 struct ManualInterventionError: LocalizedError {
+    let attention: RunDigest.Attention
     let scope: InterventionScope
     let reason: String
     let guidance: String
     let details: String?
 
-    init(scope: InterventionScope, reason: String, guidance: String, details: String? = nil) {
+    init(scope: InterventionScope, reason: String, guidance: String, details: String? = nil,
+         attention: RunDigest.Attention = .client) {
+        self.attention = attention
         self.scope = scope
         self.reason = reason
         self.guidance = guidance

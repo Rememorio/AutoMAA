@@ -75,7 +75,11 @@ protocol CommandRunning: Sendable {
 }
 
 public struct CommandRunner: CommandRunning, Sendable {
-    public init() {}
+    private let input: Data?
+
+    public init() { input = nil }
+
+    init(standardInput: Data) { input = standardInput }
 
     public func run(
         executable: String,
@@ -131,11 +135,23 @@ public struct CommandRunner: CommandRunning, Sendable {
             process.arguments = arguments
             process.standardOutput = stdoutHandle
             process.standardError = stderrHandle
+            let pipe = input.map { _ in Pipe() }
+            if let pipe {
+                _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+                process.standardInput = pipe
+            }
             process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
 
             do {
                 if observeCancellation { try Task.checkCancellation() }
                 try process.run()
+                if let input, let pipe {
+                    // Keep a blocked writer off the timeout/termination path.
+                    DispatchQueue.global(qos: .utility).async {
+                        defer { try? pipe.fileHandleForWriting.close() }
+                        try? pipe.fileHandleForWriting.write(contentsOf: input)
+                    }
+                }
             } catch {
                 try? stdoutHandle.close()
                 try? stderrHandle.close()

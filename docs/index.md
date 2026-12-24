@@ -50,6 +50,8 @@ description: macOS 上的 MAA 工作流编排器。配置客户端、账号与�
   </section>
 
   <nav class="home-resources" aria-label="帮助与项目">
+    <a href="./guide/scheduling#飞书群推送">飞书群推送（主分支）</a>
+    <a href="https://github.com/Rememorio/AutoMAA/blob/v0.19.0/docs/guide/scheduling.md">v0.19.0 通知指南</a>
     <a href="./troubleshooting/common">常见问题</a>
     <a href="./development/">参与开发</a>
     <a href="./about/credits">项目关系与致谢</a>

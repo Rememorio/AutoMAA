@@ -3005,9 +3005,18 @@ final class AutoMAAKitTests: XCTestCase {
             eventSink: runtime.record
         )
 
-        let report = await runner.run(configuration, planID: plan.id, request: .newRound)
+        var signals: [WorkflowSignal] = []
+        let report = await runner.run(configuration, planID: plan.id, request: .newRound, signal: { signals.append($0) })
 
         XCTAssertTrue(report.isSuccess, report.fatalError ?? report.attentionMessages.joined(separator: " / "))
+        XCTAssertEqual(signals.count, 3)
+        guard signals.count == 3, case let .started(id, _, 1) = signals[0],
+              case .recruitment(1, 6, 2) = signals[1],
+              case let .finished(digest) = signals[2] else { return XCTFail("Missing ordered workflow signals") }
+        XCTAssertEqual(digest.runID, id)
+        XCTAssertEqual(digest.planID, plan.id)
+        XCTAssertEqual(digest.outcome, .completed)
+        XCTAssertEqual(digest.accounts, [.init(resolved: 1, total: 1)])
         XCTAssertEqual(delivered, [report.notices])
         XCTAssertEqual(report.notices.map(\.kind), [.highRarityRecruit(level: 6), .highRarityRecruit(level: 5)])
         let entries = try HistoryStore(directories: AppDirectories(root: root)).readEntries()
@@ -3980,6 +3989,7 @@ final class AutoMAAKitTests: XCTestCase {
         let warning = try XCTUnwrap(entries.first { $0.phase == .attention })
 
         XCTAssertEqual(report.unexecutedSteps, 2)
+        XCTAssertEqual(report.accounts.map(\.attention), [.client, .client])
         XCTAssertEqual(report.failedSteps, 0)
         XCTAssertEqual(
             warning.message,
@@ -4051,6 +4061,7 @@ final class AutoMAAKitTests: XCTestCase {
         let tasks = await commands.calls(for: "run")
         XCTAssertEqual(report.unexecutedSteps, 1)
         XCTAssertEqual(report.runSummary?.completedSteps, 1)
+        XCTAssertEqual(report.accounts, [.init(total: 1, attention: .account), .init(resolved: 1, total: 1)])
         XCTAssertEqual(startups.count, 3)
         XCTAssertEqual(tasks.count, 1)
         XCTAssertFalse(runtime.events.contains { $0.message.contains("正在重启客户端") })
@@ -4240,7 +4251,14 @@ final class AutoMAAKitTests: XCTestCase {
         let commands = StubCommandRunner()
         let runner = WorkflowRunner(directories: directories, portProbe: runtime, gameController: runtime,
             shutdownPolicy: .immediate, commandRunner: commands, hasScreenCaptureAccess: { false }, eventSink: runtime.record)
-        let result = await runner.run(config, planID: planID)
+        var signals: [WorkflowSignal] = []
+        let result = await runner.run(config, planID: planID, signal: { signals.append($0) })
+        XCTAssertEqual(signals.count, 1)
+        guard case let .finished(digest) = signals.first else { return XCTFail("Missing failure digest") }
+        XCTAssertEqual(digest.blocker, .screenCapturePermission)
+        XCTAssertEqual(digest.outcome, .failed)
+        XCTAssertTrue(digest.needsAttention)
+        XCTAssertTrue(digest.accounts.isEmpty)
         XCTAssertTrue(try XCTUnwrap(result.fatalError).contains("录屏权限"))
         XCTAssertEqual(runtime.events.last?.log.startBlocker, .screenCapturePermission)
         XCTAssertEqual(result.unexecutedSteps, 2)
