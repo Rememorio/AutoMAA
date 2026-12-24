@@ -54,6 +54,11 @@ fi
 /bin/cp "$PROJECT_DIR/Assets/AutoMAA-logo.png" "$APP_DIR/Contents/Resources/AutoMAA-logo.png"
 /bin/cp "$PROJECT_DIR/Assets/AutoMAA-overview.png" "$APP_DIR/Contents/Resources/AutoMAA-overview.png"
 /bin/cp "$PROJECT_DIR/Assets/AutoMAA-slogan.png" "$APP_DIR/Contents/Resources/AutoMAA-slogan.png"
+WEB_ROOT="$APP_DIR/Contents/Resources/RemoteWeb"
+/bin/mkdir -p "$WEB_ROOT"
+/bin/cp "$PROJECT_DIR"/RemoteWeb/{index.html,app.css,app.js,sw.js,manifest.webmanifest} "$WEB_ROOT/"
+/usr/bin/sips -z 512 512 "$PROJECT_DIR/Assets/AutoMAA-logo.png" --out "$WEB_ROOT/icon.png" >/dev/null
+/usr/bin/sips -z 192 192 "$PROJECT_DIR/Assets/AutoMAA-logo.png" --out "$WEB_ROOT/icon-192.png" >/dev/null
 /bin/cp "$PROJECT_DIR/CHANGELOG.md" "$APP_DIR/Contents/Resources/CHANGELOG.md"
 
 sign_bundle_component() {

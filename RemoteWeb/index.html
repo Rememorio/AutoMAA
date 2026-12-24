@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f4f6f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141719" media="(prefers-color-scheme: dark)">
+  <meta name="referrer" content="same-origin">
+  <title>AutoMAA</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon-192.png">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0" class="symbols">
+    <symbol id="overview" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M3 11h18M11 11v10"/></symbol>
+    <symbol id="plans" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="history" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2"/></symbol>
+    <symbol id="refresh-symbol" viewBox="0 0 24 24"><path d="M19 8a8 8 0 1 0 1 7M19 3v6h-6"/></symbol>
+    <symbol id="next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="start" viewBox="0 0 24 24"><path d="M6 4q0-2 2-1l13 8q1 1 0 2L8 21q-2 1-2-1Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></symbol>
+    <symbol id="resume" viewBox="0 0 24 24"><path d="M8 4a9 9 0 1 1-4 4m0-5v5h5M11 9l5 3-5 3z"/></symbol>
+    <symbol id="fight" viewBox="0 0 24 24"><path d="m7 21 1-1L5 17l-2 2m4-2 10-13 4-1-1 4L7 17Zm-4-4 8 8"/></symbol>
+    <symbol id="recruit" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 20a7 6 0 0 1 14 0M19 8v6m-3-3h6"/></symbol>
+    <symbol id="base" viewBox="0 0 24 24"><path d="m2 11 10-9 10 9M5 9v12h14V9m-9 12v-7h4v7"/></symbol>
+    <symbol id="shop" viewBox="0 0 24 24"><path d="M3 3h2l3 13h11l3-9H6M10 20h.5M18 20h.5"/></symbol>
+    <symbol id="award" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="5" rx="1"/><path d="M5 13v8h14v-8m-7 8V8m0 0C2 8 5-4 12 8c7-12 10 0 0 0Z"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
+    <symbol id="completed" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+    <symbol id="failed" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></symbol>
+    <symbol id="stopped" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M6 18 18 6"/></symbol>
+    <symbol id="partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18A9 9 0 0 1 12 3Z" fill="currentColor"/></symbol>
+    <symbol id="interrupted" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3v.5"/></symbol>
+  </svg>
+
+  <main id="welcome" class="welcome">
+    <div>
+      <img src="/icon.png" alt="AutoMAA" width="92" height="92">
+      <h1 id="welcome-title">正在连接 Mac</h1>
+      <p id="intro">正在读取 AutoMAA 的运行状态…</p>
+      <noscript>请在浏览器中启用 JavaScript 后重新打开。</noscript>
+      <form id="pair" autocomplete="off" hidden>
+        <label for="code">配对码</label>
+        <input id="code" inputmode="numeric" autocapitalize="off" spellcheck="false" placeholder="12 位数字"
+               maxlength="20" required enterkeyhint="next">
+        <label for="name">设备名称</label>
+        <input id="name" placeholder="方便在 Mac 上辨认这台设备" maxlength="32" required enterkeyhint="done">
+        <p role="alert" id="pair-error" class="danger"></p>
+        <button class="primary">配对并连接</button>
+        <p class="hint">仅在自己的设备上配对。可在 Mac 上管理访问权限。</p>
+      </form>
+      <button id="reconnect" class="primary" hidden>重新连接</button>
+    </div>
+  </main>
+
+  <div id="workspace" hidden>
+    <header>
+      <div class="bar">
+        <div class="brand"><img src="/icon-192.png" width="36" height="36" alt="">AutoMAA</div>
+        <nav aria-label="主导航">
+          <button data-page="overview" aria-current="page"><svg aria-hidden="true"><use href="#overview"/></svg>总览</button>
+          <button data-page="plans"><svg aria-hidden="true"><use href="#plans"/></svg>方案</button>
+          <button data-page="history"><svg aria-hidden="true"><use href="#history"/></svg>记录</button>
+        </nav>
+        <button id="device" aria-haspopup="dialog" title="连接与权限"></button>
+      </div>
+    </header>
+    <main class="page">
+      <div class="heading">
+        <h1 id="page-title" tabindex="-1">总览</h1>
+        <button id="refresh" aria-label="刷新状态"><span></span><svg aria-hidden="true"><use href="#refresh-symbol"/></svg></button>
+      </div>
+      <p id="warning" role="alert"></p>
+      <p id="feedback" role="status"></p>
+      <div id="content"></div>
+    </main>
+  </div>
+
+  <dialog aria-labelledby="question" aria-describedby="explanation">
+    <h2 id="question"></h2>
+    <p id="explanation"></p>
+    <p id="dialog-error" class="danger" role="alert"></p>
+    <div class="actions">
+      <button id="cancel" autofocus>取消</button>
+      <button id="accept"></button>
+    </div>
+  </dialog>
+</body>
+</html>

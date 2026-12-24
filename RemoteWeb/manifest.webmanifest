@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "AutoMAA",
+  "short_name": "AutoMAA",
+  "description": "查看 Mac 上的 AutoMAA 运行进度、方案与记录。",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f6f7",
+  "theme_color": "#007d78",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
