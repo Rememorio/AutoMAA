@@ -59,7 +59,7 @@
 
 ## 飞书群推送
 
-主分支支持飞书群推送。[v0.19.0 正式版](https://github.com/Rememorio/AutoMAA/blob/v0.19.0/docs/guide/scheduling.md)仅支持 macOS 通知。
+从 [v0.20.0-beta.4 预发布版](https://github.com/Rememorio/AutoMAA/releases/tag/v0.20.0-beta.4)起支持飞书群推送。[v0.19.0 正式版](https://github.com/Rememorio/AutoMAA/blob/v0.19.0/docs/guide/scheduling.md)仅支持 macOS 通知。
 
 推送默认关闭。Mac 能访问飞书即可，无需公网 IP、域名或自建服务。一个机器人接收所有方案的消息，和 macOS 通知分别开关。
 

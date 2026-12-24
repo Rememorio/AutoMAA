@@ -21,7 +21,7 @@ AutoMAA 是原生 macOS 的 [MAA](https://github.com/MaaAssistantArknights/MaaAs
 - **一份账号配置，多套日常方案。** 为同一批账号安排队列轮换或常规换班，分别选择任务、参数和执行对象。方案可从指定游戏日起优先剿灭，跨方案共享本周完成状态。
 - **按轮次执行与续跑。** 手动开始和每次定时都独立执行。选择“继续上次”可用现有理智补上最近一次没做完的任务，保留已完成的步骤和已记录的作战次数。理智不足的剿灭留待后续补打。在运行记录中选中账号，可查看各个任务的结果和对应日志。
 - **按顺序处理客户端与账号。** 当前客户端关闭、连接释放后，才启动下一个；支持自动切换账号的服务器可配置账号队列。
-- **手动运行，也能按周定时。** 每个方案独立设置星期和多个时段，每次触发开启新一轮。主 App 退出后仍可由后台 Runner 执行。可分别开启系统通知和[飞书群推送](https://rememorio.github.io/AutoMAA/guide/scheduling#飞书群推送)。今日总览可按账号查看预计理智、回满时间、本周剿灭与方案下次定时。
+- **手动运行，也能按周定时。** 每个方案独立设置星期和多个时段，每次触发开启新一轮。主 App 退出后仍可由后台 Runner 执行。可分别开启系统通知和[飞书群推送](https://rememorio.github.io/AutoMAA/guide/scheduling#飞书群推送)（v0.20.0-beta.4 起）。今日总览可按账号查看预计理智、回满时间、本周剿灭与方案下次定时。
 
 支持[理智作战、公开招募、基建、信用购物和奖励领取](https://rememorio.github.io/AutoMAA/tasks/)。任务可使用 MAA 推荐参数，也可在界面中自定义；基建提供队列轮换、常规换班和自定义排班。
 
@@ -30,7 +30,7 @@ AutoMAA 是原生 macOS 的 [MAA](https://github.com/MaaAssistantArknights/MaaAs
 - **Apple Silicon Mac，macOS 14 或更高版本。**
 - **已安装 `maa-cli` 0.7.3 或更高版本、MaaCore 和识别资源。** AutoMAA 不内置这些组件；建议使用各组件的最新稳定版。
 - **已配置 PlayCover + MaaTools 的游戏客户端。** 这是 AutoMAA 当前支持的连接与客户端管理环境，其他 MAA 连接方式尚未接入。
-- **macOS 27.3 上请留意截图兼容性。** [v0.20.0-beta.3 预发布版](https://github.com/Rememorio/AutoMAA/releases/tag/v0.20.0-beta.3) 可选用[系统屏幕捕捉](https://rememorio.github.io/AutoMAA/troubleshooting/common#游戏有画面但无法识别)，需要支持命令行捕捉的 MaaCore。升级后请在“设置 → MAA 环境”检查录屏权限。
+- **macOS 27.3 上请留意截图兼容性。** [v0.20.0-beta.4 预发布版](https://github.com/Rememorio/AutoMAA/releases/tag/v0.20.0-beta.4) 可选用[系统屏幕捕捉](https://rememorio.github.io/AutoMAA/troubleshooting/common#游戏有画面但无法识别)，需要支持命令行捕捉的 MaaCore。升级后请在“设置 → MAA 环境”检查录屏权限。
 - **运行方案前，结束其他 MAA 任务并关闭相关游戏客户端。** 已打开的目标客户端或被占用的连接端口会阻止整轮运行；AutoMAA 不会接管或关闭这些外部实例。
 
 官服、Bilibili、繁中服和韩服支持多账号切换；韩服需要 MaaCore v6.16.8 或更高版本。国际服、日服使用游戏当前已登录的单个账号。具体配置见[首次配置](https://rememorio.github.io/AutoMAA/guide/getting-started#添加账号)。
