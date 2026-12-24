@@ -42,6 +42,12 @@ git switch -c fix/short-description upstream/main
 
 文档应回答读者的实际问题。README 保留项目介绍、使用条件和上手入口；详细用法集中在对应指南，其他页面链接过去。重要的用户可见变化记录在 `CHANGELOG.md`，不把测试经过或维护讨论写进产品说明。
 
+### 新增推送渠道
+
+在 `AutoMAAKit` 中参考 `FeishuChannel.swift` 实现 `NotificationChannel`，声明 `PushProvider` 的唯一标识、表单字段、配置指南和凭据校验，并在 `PushProvider.all` 注册。标识用于配置、钥匙串和投递记录，发布后应保持稳定。
+
+渠道只接收脱敏的 `PushMessage`。沿用公共设置页、Runner 和钥匙串，限制请求目标与重定向，把平台错误映射为固定提示。用模拟响应测试凭据校验、成功回执、限流与失败处理，并更新使用指南和联网说明。
+
 ## 验证改动
 
 | 改动范围 | 提交前检查 |

@@ -6,6 +6,12 @@ import Foundation
 enum AutoMAARunnerMain {
     @MainActor
     static func main() async {
+        if CommandLine.arguments.dropFirst() == ["--push"] {
+            let data = FileHandle.standardInput.readData(ofLength: 16_385)
+            let failure = await PushService.handle(input: data)
+            print(failure?.rawValue ?? "ok")
+            exit(failure == nil ? EXIT_SUCCESS : EXIT_FAILURE)
+        }
         if CommandLine.arguments.contains("--check-screen-capture") {
             let granted = ScreenCaptureAccess.isGranted()
             print(granted ? "AutoMAA Runner: 已获得录屏权限" : "AutoMAA Runner: 未获得录屏权限")
@@ -50,7 +56,10 @@ enum AutoMAARunnerMain {
                 print("[\(formatter.string(from: event.log.timestamp))] \(event.message)")
                 fflush(stdout)
             }
-            let report = await runner.run(configuration, planID: planID)
+            let push = WorkflowPush(configuration: configuration, planID: planID,
+                                    scheduled: ProcessInfo.processInfo.environment["AUTOMAA_RUNNER_IDENTITY"] != nil,
+                                    directories: .init(), runner: URL(filePath: CommandLine.arguments[0]))
+            let report = await runner.run(configuration, planID: planID, signal: push?.receive)
             if configuration.notifications.importantEventsEnabled {
                 let result = await notificationCenter.post(report: report, planID: planID)
                 if let failure = result.failureDescription {
@@ -73,6 +82,7 @@ enum AutoMAARunnerMain {
                     }
                 }
             }
+            await push?.finish()
             exit(report.isSuccess ? EXIT_SUCCESS : EXIT_FAILURE)
         } catch {
             fputs("AutoMAA Runner: \(error.localizedDescription)\n", stderr)

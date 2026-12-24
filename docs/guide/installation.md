@@ -2,7 +2,7 @@
 
 本页适用于 [AutoMAA v0.19.0](https://github.com/Rememorio/AutoMAA/releases/tag/v0.19.0)。准备好运行环境并安装后，按[首次配置](./getting-started)跑通第一个方案。
 
-[v0.20.0-beta.3 预发布版](https://github.com/Rememorio/AutoMAA/releases/tag/v0.20.0-beta.3) 增加了[录屏权限检查与授权入口](../troubleshooting/common#录屏权限与更新后重新授权)，保留了[自动选关时的编号复核](../tasks/fight#账号常规目标)。若使用 macOS 27.3，请先阅读[截图兼容性说明](../troubleshooting/common#游戏有画面但无法识别)。安装预发布版不会更新 MaaCore。
+[v0.20.0-beta.4 预发布版](https://github.com/Rememorio/AutoMAA/releases/tag/v0.20.0-beta.4) 新增[飞书群推送](./scheduling#飞书群推送)，并保留[录屏权限检查与授权入口](../troubleshooting/common#录屏权限与更新后重新授权)和[自动选关时的编号复核](../tasks/fight#账号常规目标)。若使用 macOS 27.3，请先阅读[截图兼容性说明](../troubleshooting/common#游戏有画面但无法识别)。安装预发布版不会更新 MaaCore。
 
 ## 系统与运行环境
 

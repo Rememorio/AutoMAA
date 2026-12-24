@@ -741,6 +741,8 @@ final class AppModel: ObservableObject {
         statusMessage = "正在准备运行"
         let snapshot = configuration
         let notificationCenter = importantNotificationCenter
+        let push = WorkflowPush(configuration: snapshot, planID: planID, scheduled: false,
+                                directories: directories, runner: runnerExecutableURL)
         let noticeSink: WorkflowRunner.NoticeSink?
         if snapshot.notifications.importantEventsEnabled {
             noticeSink = { @MainActor @Sendable notices, planID in
@@ -757,7 +759,8 @@ final class AppModel: ObservableObject {
             self?.consume(event)
         }
         workflowTask = Task { [weak self] in
-            let report = await runner.run(snapshot, planID: planID, request: request, includingUncertainFights: authorized)
+            let report = await runner.run(snapshot, planID: planID, request: request, includingUncertainFights: authorized,
+                                          signal: push?.receive)
             guard let self else { return }
             self.lastReport = report
             let completedRunID = self.runningRunID
@@ -774,6 +777,7 @@ final class AppModel: ObservableObject {
             self.notifyWorkflowResult(report, planID: planID, runID: completedRunID)
             self.resumeAutomaticApplicationUpdateIfNeeded()
             self.resumeAutomaticMAAUpdateIfNeeded()
+            await push?.finish()
         }
     }
 
@@ -904,6 +908,47 @@ final class AppModel: ObservableObject {
             guard !Task.isCancelled else { return }
             self.notificationAuthorizationState = state
             self.notificationTask = nil
+        }
+    }
+
+    func savePushSettings(_ settings: PushSettings?, for provider: PushProvider) -> Bool {
+        guard !isWorkflowRunning else { return false }
+        var candidate = configuration
+        candidate.notifications[provider] = settings
+        if persistEditorCandidate(candidate) != nil {
+            showFeedback("未能保存推送设置，请检查配置目录后重试。", tone: .error, destination: .settings(.general))
+            return false
+        }
+        return true
+    }
+
+    func applyPushSettings(for provider: PushProvider, previous: PushSettings?, credentials: PushCredentials?,
+                           events: Set<PushEvent>, remove: Bool) async throws {
+        guard !isWorkflowRunning, configuration.notifications[provider] == previous,
+              remove || (!events.isEmpty && (previous != nil || credentials != nil)) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        var next = previous
+        next?.events = events
+        if remove {
+            next = nil
+        } else if let credentials {
+            let new = PushSettings(enabled: previous?.enabled ?? true, events: events)
+            try await PushService(provider: provider, runner: runnerExecutableURL, credentialID: new.credentialID).save(credentials)
+            next = new
+        }
+        guard configuration.notifications[provider] == previous, savePushSettings(next, for: provider) else {
+            if let next, previous?.credentialID != next.credentialID { await removePushCredentials(next, for: provider) }
+            throw CocoaError(.fileWriteUnknown)
+        }
+        if let previous, previous.credentialID != next?.credentialID { await removePushCredentials(previous, for: provider) }
+    }
+
+    private func removePushCredentials(_ settings: PushSettings, for provider: PushProvider) async {
+        do { try await PushService(provider: provider, runner: runnerExecutableURL, credentialID: settings.credentialID).remove() }
+        catch {
+            showFeedback("旧凭据未能清除，请在“钥匙串访问”中检查 AutoMAA · \(provider.name) 条目。",
+                         tone: .warning, destination: .settings(.general))
         }
     }
 
@@ -2389,7 +2434,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private var runnerExecutableURL: URL {
+    var runnerExecutableURL: URL {
         if let configuredRunnerExecutableURL { return configuredRunnerExecutableURL }
         let bundled = Bundle.main.bundleURL.appending(path: "Contents/MacOS/AutoMAARunner")
         if FileManager.default.isExecutableFile(atPath: bundled.path) { return bundled }

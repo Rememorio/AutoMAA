@@ -36,6 +36,7 @@
 | 文件或目录 | 内容 |
 | --- | --- |
 | `config.json` | 客户端、账号、方案和设置 |
+| `push-feishu.json` | 最近一次飞书运行推送的凭据标识、时间和投递结果，不含消息正文 |
 | `execution-state.json` | 各方案当前轮身份、开始时间、当日轮数、成功断点及本轮作战的分阶段进度 |
 | `fight-stage-memory.json` | 每个账号记录的常规关卡与恢复状态 |
 | `account-sanity.json` | 按客户端与账号保存最近识别的理智、上限、识别时间和能否继续估算 |
@@ -57,6 +58,7 @@
 | 字段 | 含义 |
 | --- | --- |
 | `notifications.importantEventsEnabled` | 希望接收重要通知；macOS 是否授权仍由系统单独控制 |
+| `notifications.channels.feishu` | 可选。记录开关、订阅事件和本机钥匙串条目标识。旧配置缺少此项时关闭推送。迁移到其他 Mac 后请[重新配置机器人](../guide/scheduling#飞书群推送) |
 | `applicationUpdates.automaticallyDownloadsUpdates` | 空闲时自动准备 AutoMAA 更新，不代表允许静默重启 |
 | `maaUpdates.automaticallyUpdatesCoreAndResources` | 空闲时自动维护 MAA；具体时机见[更新指南](../guide/updates#自动更新-maa) |
 | `schedule.rules` | 方案的星期集合、小时和分钟；同一星期可配置多个时间，星期与时间完全相同的规则会被拒绝 |
