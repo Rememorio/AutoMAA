@@ -830,6 +830,12 @@ final class AppModel: ObservableObject {
             showFeedback(startupNotice, tone: .warning)
         }
         if let result = softwareUpdateResultStore.loadAndClear() {
+            if softwareUpdateService.requiresLocalSigning {
+                let cache = PreparedSoftwareUpdateStore(directories: directories, repository: applicationUpdateRepository)
+                if let update = try? cache.load(), update.release.version.description == result.version {
+                    cache.clear()
+                }
+            }
             applicationUpdateState = result.status == .success ? .upToDate : .failed(result.message)
             if result.status == .success {
                 releaseNotesState.unreadVersion = currentApplicationVersion
@@ -1602,6 +1608,55 @@ final class AppModel: ObservableObject {
               case let .ready(current) = applicationUpdateState, current == prepared,
               allowsApplicationUpdate(prepared.release) else { return }
         guard saveNow(showConfirmation: false) else { return }
+        guard softwareUpdateService.requiresLocalSigning else {
+            launchApplicationUpdater(prepared)
+            return
+        }
+        applicationUpdateState = .downloading(prepared.release)
+        applicationUpdateStartedAt = Date()
+        applicationUpdateProgress = .init(message: "正在重新核对发布包并使用本机开发证书签名…")
+        applicationUpdateTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                applicationUpdateProgress = nil
+                completeApplicationUpdateOperation()
+            }
+            do {
+                let signed = try await softwareUpdateService.prepareSignedApplication(
+                    prepared, channel: configuration.applicationUpdates.channel)
+                var handedOff = false
+                defer {
+                    if !handedOff { try? FileManager.default.removeItem(at: signed.workingDirectory) }
+                }
+                try Task.checkCancellation()
+                reloadActivityHistory()
+                guard !isWorkflowRunning, !isPreparingForTermination, allowsApplicationUpdate(prepared.release),
+                      signed.release == prepared.release, saveNow(showConfirmation: false) else {
+                    applicationUpdateState = .ready(prepared)
+                    return
+                }
+                launchApplicationUpdater(signed)
+                if case .installing = applicationUpdateState { handedOff = true }
+            } catch {
+                if Task.isCancelled || error is CancellationError {
+                    applicationUpdateState = .ready(prepared)
+                    applicationUpdateNotice = "已取消安装，保留已下载的更新。"
+                    return
+                }
+                switch error {
+                case SoftwareUpdateError.invalidRelease:
+                    PreparedSoftwareUpdateStore(directories: directories, repository: applicationUpdateRepository).clear()
+                    applicationUpdateState = .failed(error.localizedDescription)
+                case SoftwareUpdateError.invalidDownload, SoftwareUpdateError.checksumMismatch:
+                    applicationUpdateState = .failed(error.localizedDescription, retry: .download(prepared.release))
+                default:
+                    applicationUpdateState = .failed(error.localizedDescription, retry: .validateCache)
+                }
+            }
+        }
+    }
+
+    private func launchApplicationUpdater(_ prepared: PreparedSoftwareUpdate) {
         do {
             try validateAutomaticUpdateAvailability()
             do {

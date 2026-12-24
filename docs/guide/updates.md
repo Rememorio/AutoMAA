@@ -28,6 +28,18 @@ AutoMAA 默认在启动时检查正式版。在“设置 → 通用 → 软件�
 
 这个开关只影响 AutoMAA。要试用 MaaCore 的 Beta 版，请到“设置 → MAA 环境 → 更新 MAA”选择“更新 MAA Beta…”并确认。
 
+### 从源码构建并沿用本机签名
+
+默认构建和 GitHub 下载包都使用临时签名。已有 Apple Development 证书和对应私钥的开发者，可以在本机沿用同一签名身份，减少更新后重复申请录屏权限的情况。**只在信任发布仓库时启用**，因为后续更新会用你的证书为该仓库发布的代码签名。本机签名无法独立验证发布者身份。
+
+1. 按[开发指南](../development/#从源码运行)准备源码和工具链。在仓库根目录运行 `security find-identity -v -p codesigning`，找到自己的 Apple Development 证书。
+2. 将 `<40位指纹>` 替换为该证书前的 40 位十六进制指纹，运行 `./scripts/build-app.sh --local-sign <40位指纹>`。等待任务结束，退出 AutoMAA，用 `.build/local/AutoMAA.app` 手动替换“应用程序”里的旧版。
+3. 重新打开后[检查录屏权限](../troubleshooting/common#录屏权限与更新后重新授权)。首次切换可能需要重新授权。如果已配置飞书推送，遇到钥匙串访问错误时请按[飞书群推送](./scheduling#飞书群推送)中的说明更换凭据。
+
+后续请用应用内的“重启并安装”。安装时需要联网重新核对当前仓库的发布清单和 DMG，再从镜像提取应用并用原证书签名。钥匙串可能要求确认使用私钥。校验或签名失败会保留旧版。
+
+证书失效或换证后，请用有效证书重新构建并替换应用。手动用普通 DMG 覆盖会恢复临时签名。macOS 仍可能要求重新授权录屏。
+
 ### 从 v0.17.9 或更早版本升级
 
 旧版检查更新遇到 HTTP 403 时，直接从[正式版发布页](https://github.com/Rememorio/AutoMAA/releases/latest)下载 DMG，退出 AutoMAA 后[替换原 App](./installation#下载并安装-automaa)。账号和方案保存在 App 外。从 v0.17.10 起，应用通过项目的 GitHub Pages 检查版本，下载安装包时才访问 GitHub Releases。

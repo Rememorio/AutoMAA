@@ -153,6 +153,10 @@ hdiutil verify "dist/AutoMAA-X.Y.Z-macOS-arm64.dmg"
 
 当前公开包面向 Apple Silicon，采用临时代码签名，尚未取得 Developer ID 和公证，预期 `spctl --assess` 会拒绝。README 和 Release Notes 必须说明 Finder 右键“打开”和“系统设置 → 隐私与安全性 → 仍要打开”的正常流程，禁止提供破坏性命令绕过 Gatekeeper。
 
+**个人签名构建仅限本机使用。** `./scripts/build-app.sh --local-sign <40位指纹>` 将产物写到 `.build/local/AutoMAA.app`，禁止打包或上传到 Release。公开 DMG 使用默认构建的 `.build/AutoMAA.app`。
+
+验证[本机签名更新](docs/guide/updates.md#从源码构建并沿用本机签名)时，确认“重启并安装”会在线复核当前仓库的发布清单和 DMG，重新提取应用，再由 `/usr/bin/codesign` 使用原证书依次签署 `AutoMAARunner`、`AutoMAAResourceProbe`、`AutoMAAUpdater` 和主 App。核对更新前后的签名身份及 `codesign --verify --deep --strict` 结果。清单或镜像校验失败、原证书不可用或签名失败时，须保留旧版，禁止回退到临时签名。
+
 获得 Developer ID 后，应在本节补充 hardened runtime、Developer ID Application 签名、notarytool 提交、staple 和 `spctl` 接受验证，并删除临时签名说明。
 
 ## 6. 推送发布提交

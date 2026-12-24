@@ -23,6 +23,9 @@ private final class InstallerValidationSpy {
 }
 
 private actor StubSoftwareUpdateService: SoftwareUpdateServing {
+    let requiresLocalSigning: Bool
+    private(set) var signingAttempts = 0
+    private var pauseSigning = false
     let release: SoftwareUpdateRelease
     let prepared: PreparedSoftwareUpdate
     var restored: PreparedSoftwareUpdate?
@@ -42,10 +45,20 @@ private actor StubSoftwareUpdateService: SoftwareUpdateServing {
     var checkFails = false
     private var progressHandlers: [@Sendable (UpdateProgress) async -> Void] = []
 
-    init(release: SoftwareUpdateRelease, prepared: PreparedSoftwareUpdate, restored: PreparedSoftwareUpdate? = nil) {
+    init(release: SoftwareUpdateRelease, prepared: PreparedSoftwareUpdate, restored: PreparedSoftwareUpdate? = nil,
+         requiresLocalSigning: Bool = false) {
         self.release = release
         self.prepared = prepared
         self.restored = restored
+        self.requiresLocalSigning = requiresLocalSigning
+    }
+
+    func delaySigning() { pauseSigning = true }
+
+    func prepareSignedApplication(_ prepared: PreparedSoftwareUpdate, channel: SoftwareUpdateChannel) async throws -> PreparedSoftwareUpdate {
+        signingAttempts += 1
+        if pauseSigning { try await Task.sleep(for: .seconds(30)) }
+        throw SoftwareUpdateError.commandFailed("本机签名", "证书不可用")
     }
 
     func check(channel: SoftwareUpdateChannel) async throws -> SoftwareUpdateRelease? {
@@ -134,6 +147,70 @@ private actor StubSoftwareUpdateService: SoftwareUpdateServing {
 
 @Suite("Application updates")
 struct ApplicationUpdateTests {
+    @Test("a local installer result removes only the matching download and its signed copies",
+          arguments: [SoftwareUpdateResult.Status.success, .failure])
+    @MainActor
+    func cleanLocalInstall(_ status: SoftwareUpdateResult.Status) throws {
+        let fixture = try makeFixture(automaticallyDownloads: false, localSigning: true)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let prepared = fixture.service.prepared
+        let manager = FileManager.default
+        try manager.createDirectory(at: prepared.applicationURL, withIntermediateDirectories: true)
+        let signing = prepared.workingDirectory.appending(path: "Signing-\(UUID().uuidString)/AutoMAA.app")
+        try manager.createDirectory(at: signing, withIntermediateDirectories: true)
+        let other = prepared.workingDirectory.deletingLastPathComponent().appending(path: "unrelated")
+        try manager.createDirectory(at: other, withIntermediateDirectories: false)
+        try PreparedSoftwareUpdateStore(directories: fixture.model.directories).save(prepared)
+        try SoftwareUpdateResultStore(directories: fixture.model.directories).save(.init(
+            status: status, version: prepared.release.version.description, message: "安装结束"))
+        fixture.model.prepareApplication()
+        #expect(!manager.fileExists(atPath: prepared.workingDirectory.path))
+        #expect(manager.fileExists(atPath: other.path))
+    }
+
+    @Test("only an explicit restart requests local signing and a missing certificate keeps the installer idle")
+    @MainActor
+    func localSigningRequiresInstallAction() async throws {
+        let installer = InstallerValidationSpy()
+        let fixture = try makeFixture(automaticallyDownloads: true, localSigning: true,
+                                      availabilityValidator: { try installer.validate() })
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        fixture.model.checkForApplicationUpdate()
+        try await waitUntil { !fixture.model.applicationUpdateState.isBusy }
+        #expect(await fixture.service.signingAttempts == 0)
+        installer.rejectsInstallerStart = true
+        fixture.model.restartAndInstallApplicationUpdate(fixture.service.prepared)
+        try await waitUntil { !fixture.model.applicationUpdateState.isBusy }
+        #expect(await fixture.service.signingAttempts == 1)
+        #expect(!installer.reachedInstallerValidation)
+        guard case let .failed(message, .validateCache) = fixture.model.applicationUpdateState else {
+            Issue.record("签名失败时应保留已验证的下载")
+            return
+        }
+        #expect(message.contains("证书不可用"))
+        #expect(!ProcessLock.isHeld(at: fixture.model.directories.lock))
+    }
+
+    @Test("cancelling local signing keeps the verified download and prevents installation")
+    @MainActor
+    func cancelLocalSigning() async throws {
+        let fixture = try makeFixture(automaticallyDownloads: true, localSigning: true)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        fixture.model.checkForApplicationUpdate()
+        try await waitUntil { !fixture.model.applicationUpdateState.isBusy }
+        await fixture.service.delaySigning()
+        fixture.model.restartAndInstallApplicationUpdate(fixture.service.prepared)
+        try await waitUntilAsync { await fixture.service.signingAttempts == 1 }
+        #expect(fixture.model.applicationUpdateState.blocksWorkflow)
+        fixture.model.cancelApplicationUpdate()
+        try await waitUntil { !fixture.model.applicationUpdateState.isBusy }
+        guard case let .ready(prepared) = fixture.model.applicationUpdateState else {
+            Issue.record("取消签名后应允许重试")
+            return
+        }
+        #expect(prepared == fixture.service.prepared)
+    }
+
     @Test("opening the update window preserves workspace and settings context")
     @MainActor
     func independentWindowNavigation() async throws {
@@ -718,6 +795,7 @@ struct ApplicationUpdateTests {
     @MainActor
     private func makeFixture(
         automaticallyDownloads: Bool,
+        localSigning: Bool = false,
         startup: Bool = false,
         receivesPrereleases: Bool = false,
         releaseVersion: String = "9.9.9",
@@ -759,7 +837,7 @@ struct ApplicationUpdateTests {
             applicationURL: workingDirectory.appending(path: "AutoMAA.app", directoryHint: .isDirectory),
             workingDirectory: workingDirectory
         )
-        let service = StubSoftwareUpdateService(release: release, prepared: prepared)
+        let service = StubSoftwareUpdateService(release: release, prepared: prepared, requiresLocalSigning: localSigning)
         let model = AppModel(
             directories: directories,
             launchAgentsDirectory: root.appending(path: "LaunchAgents", directoryHint: .isDirectory),
