@@ -23,6 +23,7 @@ AutoMAA 是 macOS 上的原生 [MAA](https://github.com/MaaAssistantArknights/Ma
 - **同一批账号可以用多套方案**，自由搭配[理智作战、公开招募、基建、信用与购物、领取奖励](https://rememorio.github.io/AutoMAA/tasks/)，每套方案单独选账号、排顺序、设参数。
 - **今日总览**显示预计理智、回满时间、本周剿灭进度和下次定时。每个方案可设多个时段，主 App 退出后也能[定时运行](https://rememorio.github.io/AutoMAA/guide/scheduling)。到点时请保持 Mac 唤醒、用户已登录。
 - 中途停了，点 **[继续上次](https://rememorio.github.io/AutoMAA/guide/workflow#继续未完成的任务)** 就会跳过已完成的任务，用现有理智补打。每周剿灭进度按账号在方案间共享，运行记录可查每个账号的关卡、掉落和提醒。
+- 开发版支持[手机远程访问](docs/guide/remote-access.md)。配对后可以查看进度、最近结果和下次定时，也可为单台设备授权运行、继续和安全停止。
 
 ## 使用条件
 

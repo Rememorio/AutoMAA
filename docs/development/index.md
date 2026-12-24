@@ -20,6 +20,7 @@ open -n .build/AutoMAA.app --args --data-directory "$(mktemp -d)"
 | --- | --- |
 | 客户端、账号和方案 | `Sources/AutoMAAKit/Models.swift` 定义结构，`ConfigurationValidation.swift` 做校验 |
 | MAA 参数和生成文件 | `MAAConfigurationWriter.swift` 生成独立 Profile 与 Task |
+| [远程状态](./remote-status)与控制 | `RemoteStatus.swift` 生成摘要，`RemoteServer.swift` 校验请求，`RemoteWeb/` 提供随 App 分发的网页 |
 | 调度、重试和续跑 | `WorkflowRunner.swift` 管理执行顺序，`ExecutionRound.swift` 管理轮次 |
 | SwiftUI 界面 | `Sources/AutoMAA/` 中的 `AppModel` 和共享样式 `Theme.swift` |
 | 定时、资源验证、应用更新 | `AutoMAARunner`、`AutoMAAResourceProbe`、`AutoMAAUpdater` 三个独立入口 |
