@@ -348,6 +348,71 @@ final class SoftwareUpdateTests: XCTestCase {
         }
     }
 
+    func testSigningRechecksReleaseAndRejectsReplacedDiskImageEvenWithAStagedApp() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let staged = root.appending(path: "AutoMAA.app")
+        try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
+        let repo = SoftwareUpdateService.defaultRepository
+        let feed = try SoftwareUpdateReleaseResolver.feedURL(repository: repo).absoluteString
+        var candidate = releaseObject(version: "0.16.0")
+        var assets = try XCTUnwrap(candidate["assets"] as? [[String: Any]])
+        let name = try XCTUnwrap(assets[0]["name"] as? String)
+        let checksum = Data("\(String(repeating: "a", count: 64))  \(name)\n".utf8)
+        assets[1]["size"] = checksum.count
+        candidate["assets"] = assets
+        let data = try feedData([candidate])
+        let release = try XCTUnwrap(SoftwareUpdateReleaseResolver.newestFeedRelease(from: data,
+            repository: repo, currentVersion: "0.15.10", channel: .stable))
+        let prepared = PreparedSoftwareUpdate(release: release, applicationURL: staged, workingDirectory: root)
+        let image = root.appending(path: name)
+        try Data(repeating: 0, count: release.diskImage.size).write(to: image)
+        let checksumURL = release.checksum.downloadURL.absoluteString
+        for changed in [true, false] {
+            let directory = root.appending(path: UUID().uuidString)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            let service = updateService(routes: [feed: changed ? try feedData([]) : data, checksumURL: checksum])
+            do {
+                _ = try await service.restageForSigning(prepared, channel: .stable, in: directory)
+                XCTFail("不应使用本地清单或缓存中的应用作为签名依据")
+            } catch {
+                if changed {
+                    guard case SoftwareUpdateError.invalidRelease = error else { throw error }
+                } else {
+                    XCTAssertEqual(error as? SoftwareUpdateError, .checksumMismatch)
+                }
+            }
+            XCTAssertEqual(ReleaseUpdateURLProtocol.state.requestedURLs(), changed ? [feed] : [feed, checksumURL])
+            XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appending(path: name).path))
+        }
+    }
+
+    func testSigningRejectsMissingProtocolAndLinkedOrUnexpectedExecutables() throws {
+        let app = temporaryRoot().appending(path: "AutoMAA.app")
+        let manager = FileManager.default
+        defer { try? manager.removeItem(at: app.deletingLastPathComponent()) }
+        let macOS = app.appending(path: "Contents/MacOS")
+        try manager.createDirectory(at: macOS, withIntermediateDirectories: true)
+        for name in ["AutoMAA", "AutoMAARunner", "AutoMAAResourceProbe", "AutoMAAUpdater"] {
+            try Data().write(to: macOS.appending(path: name))
+        }
+        let plist = app.appending(path: "Contents/Info.plist")
+        var info: [String: Any] = ["CFBundleIdentifier": "com.rememorio.AutoMAA", "CFBundleExecutable": "AutoMAA"]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: plist)
+        XCTAssertNil(try LocalUpdateSigning.policy(for: app))
+        XCTAssertThrowsError(try LocalUpdateSigning.validateLayout(app, info: info))
+        info["AutoMAALocalSigningVersion"] = 1
+        try LocalUpdateSigning.validateLayout(app, info: info)
+        let extra = macOS.appending(path: "Other")
+        try Data().write(to: extra)
+        XCTAssertThrowsError(try LocalUpdateSigning.validateLayout(app, info: info))
+        try manager.removeItem(at: extra)
+        let runner = macOS.appending(path: "AutoMAARunner")
+        try manager.removeItem(at: runner)
+        try manager.createSymbolicLink(at: runner, withDestinationURL: macOS.appending(path: "AutoMAA"))
+        XCTAssertThrowsError(try LocalUpdateSigning.validateLayout(app, info: info))
+    }
+
     func testCachedLegacyManifestUsesConfiguredRepositoryBeforeRevalidation() async throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }

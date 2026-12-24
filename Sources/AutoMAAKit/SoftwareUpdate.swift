@@ -422,6 +422,8 @@ public enum SoftwareUpdateVerifier {
 }
 
 public protocol SoftwareUpdateServing: Sendable {
+    var requiresLocalSigning: Bool { get }
+    func prepareSignedApplication(_ prepared: PreparedSoftwareUpdate, channel: SoftwareUpdateChannel) async throws -> PreparedSoftwareUpdate
     func check(channel: SoftwareUpdateChannel) async throws -> SoftwareUpdateRelease?
     func prepare(
         _ release: SoftwareUpdateRelease, directories: AppDirectories, channel: SoftwareUpdateChannel,
@@ -439,6 +441,10 @@ public actor SoftwareUpdateService: SoftwareUpdateServing {
     private let commandRunner: any CommandRunning
     private let applicationValidator: SoftwareUpdateApplicationValidator
     private let cachedValidationTimeout: TimeInterval
+
+    public nonisolated var requiresLocalSigning: Bool {
+        Bundle.main.object(forInfoDictionaryKey: "AutoMAALocalSigning") != nil
+    }
 
     public init(currentVersion: String, repository: String = defaultRepository) {
         self.currentVersion = currentVersion
@@ -510,19 +516,15 @@ public actor SoftwareUpdateService: SoftwareUpdateServing {
         try FileManager.default.createDirectory(at: workingDirectory, withIntermediateDirectories: true)
 
         do {
-            let checksumURL = workingDirectory.appending(path: release.checksum.name)
             let diskImageURL = workingDirectory.appending(path: release.diskImage.name)
-            let expected = try await UpdateDeadline(timeout: UpdatePolicy.packageTimeout).perform(operation: "下载 AutoMAA 更新附件") {
-                try await self.download(release.checksum, to: checksumURL, message: "正在下载校验文件…", progress: progress)
-                let expected = try SoftwareUpdateVerifier.expectedSHA256(from: Data(contentsOf: checksumURL), fileName: release.diskImage.name)
-                guard digest == expected else { throw SoftwareUpdateError.checksumMismatch }
+            try await UpdateDeadline(timeout: UpdatePolicy.packageTimeout).perform(operation: "下载 AutoMAA 更新附件") {
+                try await self.verifyChecksumAsset(release, in: workingDirectory, progress: progress)
                 try await self.download(release.diskImage, to: diskImageURL, message: "正在下载 AutoMAA 更新包…", progress: progress)
-                return expected
             }
             await progress(.init(message: "下载完成，正在校验更新包…"))
 
             let actual = try SoftwareUpdateVerifier.sha256(of: diskImageURL, observeCancellation: true)
-            guard expected == actual else { throw SoftwareUpdateError.checksumMismatch }
+            guard digest == actual else { throw SoftwareUpdateError.checksumMismatch }
 
             try await verifyDiskImage(diskImageURL)
             await progress(.init(message: "正在检查应用版本、架构与代码签名…"))
@@ -584,6 +586,62 @@ public actor SoftwareUpdateService: SoftwareUpdateServing {
                 throw error
             }
         }
+    }
+
+    private func verifyChecksumAsset(_ release: SoftwareUpdateRelease, in directory: URL,
+                                     progress: @escaping @Sendable (UpdateProgress) async -> Void) async throws {
+        let url = directory.appending(path: release.checksum.name)
+        try await download(release.checksum, to: url, message: "正在下载校验文件…", progress: progress)
+        let expected = try SoftwareUpdateVerifier.expectedSHA256(from: Data(contentsOf: url), fileName: release.diskImage.name)
+        guard release.diskImageSHA256 == expected else { throw SoftwareUpdateError.checksumMismatch }
+    }
+
+    public func prepareSignedApplication(
+        _ prepared: PreparedSoftwareUpdate, channel: SoftwareUpdateChannel
+    ) async throws -> PreparedSoftwareUpdate {
+        guard requiresLocalSigning, let signing = try LocalUpdateSigning.policy(for: Bundle.main.bundleURL),
+              signing.repository == repository else {
+            throw SoftwareUpdateError.invalidApplication("无法确认当前应用的本机签名设置")
+        }
+        let directory = prepared.workingDirectory.appending(path: "Signing-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        do {
+            let app = try await restageForSigning(prepared, channel: channel, in: directory)
+            try await signing.sign(app, using: commandRunner)
+            try await applicationValidator.validate(app, expectedVersion: prepared.release.version.description)
+            return PreparedSoftwareUpdate(release: prepared.release, applicationURL: app, workingDirectory: directory)
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+    }
+
+    // The persisted manifest and staged .app are not proof of origin. Recheck the feed and release
+    // asset, then extract a private copy from the verified disk image without touching the cached app.
+    func restageForSigning(_ prepared: PreparedSoftwareUpdate, channel: SoftwareUpdateChannel, in directory: URL) async throws -> URL {
+        guard let release = try await check(channel: channel),
+              release.tagName == prepared.release.tagName, release.diskImage == prepared.release.diskImage,
+              release.checksum == prepared.release.checksum, let digest = release.diskImageSHA256,
+              digest == prepared.release.diskImageSHA256 else {
+            throw SoftwareUpdateError.invalidRelease("更新清单已变化，请重新检查更新")
+        }
+        try await UpdateDeadline(timeout: UpdatePolicy.checkTimeout).perform(operation: "重新核对发布校验文件") {
+            try await self.verifyChecksumAsset(release, in: directory) { _ in }
+        }
+        try Task.checkCancellation()
+        let source = prepared.workingDirectory.appending(path: release.diskImage.name)
+        let image = directory.appending(path: release.diskImage.name)
+        guard let values = try? source.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink == false, values.fileSize == release.diskImage.size else {
+            throw SoftwareUpdateError.invalidDownload("本地磁盘映像缺失或大小不符，请重新下载")
+        }
+        try FileManager.default.copyItem(at: source, to: image)
+        defer { try? FileManager.default.removeItem(at: image) }
+        guard try SoftwareUpdateVerifier.sha256(of: image, observeCancellation: true) == digest else {
+            throw SoftwareUpdateError.checksumMismatch
+        }
+        try await verifyDiskImage(image)
+        return try await stageApplication(from: image, in: directory, expectedVersion: release.version.description)
     }
 
     private func download(
@@ -898,7 +956,14 @@ public struct SoftwareUpdateInstaller: Sendable {
     ) async throws {
         try Self.validateInstallLocation(request.currentApplicationURL)
         try await validator.validate(request.currentApplicationURL, expectedVersion: nil)
-        try await validator.validate(request.stagedApplicationURL, expectedVersion: request.expectedVersion)
+        let signing = try LocalUpdateSigning.policy(for: request.currentApplicationURL)
+        func validateCandidate(_ app: URL) async throws {
+            try await validator.validate(app, expectedVersion: request.expectedVersion)
+            guard try LocalUpdateSigning.policy(for: app) == signing else {
+                throw SoftwareUpdateError.invalidApplication("更新未延续原签名模式、证书或仓库，已停止安装")
+            }
+        }
+        try await validateCandidate(request.stagedApplicationURL)
 
         let manager = FileManager.default
         let parent = request.currentApplicationURL.deletingLastPathComponent()
@@ -914,12 +979,12 @@ public struct SoftwareUpdateInstaller: Sendable {
             observeCancellation: false
         )
         try copy.requireUpdateSuccess("复制新版本")
-        try await validator.validate(replacement, expectedVersion: request.expectedVersion)
+        try await validateCandidate(replacement)
 
         try manager.moveItem(at: request.currentApplicationURL, to: backup)
         do {
             try manager.moveItem(at: replacement, to: request.currentApplicationURL)
-            try await validator.validate(request.currentApplicationURL, expectedVersion: request.expectedVersion)
+            try await validateCandidate(request.currentApplicationURL)
             try beforeRelaunch()
             if request.relaunch {
                 let opened = try await commandRunner.run(

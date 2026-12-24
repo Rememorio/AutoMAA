@@ -27,20 +27,45 @@ if [[ "${RELEASE_VERSION%%[-+]*}" != "$CORE_VERSION" ]]; then
     exit 2
 fi
 
-"$CURRENT_APP/Contents/MacOS/AutoMAAUpdater" \
-    --pid 0 \
-    --current-app "$CURRENT_APP" \
-    --new-app "$STAGED_APP" \
-    --expected-version "$RELEASE_VERSION" \
-    --result "$RESULT_PATH" \
-    --lock "$LOCK_PATH" \
-    --no-relaunch
+run_test_updater() {
+    local installed="$1" candidate="$2"
+    /bin/rm -f "$RESULT_PATH"
+    "$installed/Contents/MacOS/AutoMAAUpdater" \
+        --pid 0 \
+        --current-app "$installed" \
+        --new-app "$candidate" \
+        --expected-version "$RELEASE_VERSION" \
+        --result "$RESULT_PATH" \
+        --lock "$LOCK_PATH" \
+        --no-relaunch
+}
 
+run_test_updater "$CURRENT_APP" "$STAGED_APP"
 /bin/test -f "$CURRENT_APP/Contents/Resources/updater-test-marker"
 /bin/test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$CURRENT_APP/Contents/Info.plist")" = "$CORE_VERSION"
 INSTALLED_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :AutoMAAReleaseVersion' "$CURRENT_APP/Contents/Info.plist" 2>/dev/null || /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$CURRENT_APP/Contents/Info.plist")"
 /bin/test "$INSTALLED_VERSION" = "$RELEASE_VERSION"
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$CURRENT_APP"
 /usr/bin/plutil -extract status raw "$RESULT_PATH" | /usr/bin/grep -qx success
+
+expect_forged_signing_rejection() {
+    local installed="$1" candidate="$2"
+    /bin/cp "$installed/Contents/Info.plist" "$TEST_ROOT/before.plist"
+    if run_test_updater "$installed" "$candidate" 2>"$TEST_ROOT/rejection.log"; then
+        print -u2 "Updater accepted a forged local signing flag"
+        exit 2
+    fi
+    /usr/bin/plutil -extract status raw "$RESULT_PATH" | /usr/bin/grep -qx failure
+    /usr/bin/plutil -extract message raw "$RESULT_PATH" | /usr/bin/grep -q 'Apple Development'
+    /usr/bin/cmp "$TEST_ROOT/before.plist" "$installed/Contents/Info.plist"
+    /usr/bin/codesign --verify --deep --strict "$installed"
+}
+
+# Neither the installed app nor its replacement can claim local signing with an ad hoc signature.
+/usr/bin/plutil -insert AutoMAALocalSigning -bool YES "$CURRENT_APP/Contents/Info.plist"
+/usr/bin/codesign --force --sign - "$CURRENT_APP"
+/usr/bin/codesign --verify --deep --strict "$CURRENT_APP"
+expect_forged_signing_rejection "$CURRENT_APP" "$STAGED_APP"
+expect_forged_signing_rejection "$STAGED_APP" "$CURRENT_APP"
 
 print "AutoMAA updater smoke test passed"

@@ -54,14 +54,23 @@ PACKAGED_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :AutoMAAReleaseVersion' "$
 /bin/test "$PACKAGED_VERSION" = "$VERSION"
 /bin/test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Contents/Info.plist")" = "com.rememorio.AutoMAA"
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+if /usr/bin/plutil -extract AutoMAALocalSigning raw "$APP_PATH/Contents/Info.plist" >/dev/null 2>&1; then
+    print -u2 "Public DMG must not opt in to local signing"
+    exit 1
+fi
+for EXECUTABLE in AutoMAA AutoMAARunner AutoMAAResourceProbe AutoMAAUpdater; do
+    BINARY="$APP_PATH/Contents/MacOS/$EXECUTABLE"
+    /usr/bin/codesign -dvv "$BINARY" 2>&1 | /usr/bin/grep -x 'Signature=adhoc' >/dev/null
+    if LC_ALL=C /usr/bin/grep -aFq -e "$PROJECT_DIR/" -e "/Users/" "$BINARY"; then
+        print -u2 "Local path found in $EXECUTABLE"
+        exit 1
+    fi
+    /usr/bin/file "$BINARY" | /usr/bin/grep -q arm64
+done
 RUNNER_IDENTIFIER="$(/usr/bin/codesign -dvv "$APP_PATH/Contents/MacOS/AutoMAARunner" 2>&1 | /usr/bin/sed -n 's/^Identifier=//p')"
 /bin/test "$RUNNER_IDENTIFIER" = "com.rememorio.AutoMAA"
 PROBE_IDENTIFIER="$(/usr/bin/codesign -dvv "$APP_PATH/Contents/MacOS/AutoMAAResourceProbe" 2>&1 | /usr/bin/sed -n 's/^Identifier=//p')"
 /bin/test "$PROBE_IDENTIFIER" = "com.rememorio.AutoMAA.resource-probe"
-/usr/bin/file "$APP_PATH/Contents/MacOS/AutoMAA" | /usr/bin/grep -q arm64
-/usr/bin/file "$APP_PATH/Contents/MacOS/AutoMAARunner" | /usr/bin/grep -q arm64
-/usr/bin/file "$APP_PATH/Contents/MacOS/AutoMAAResourceProbe" | /usr/bin/grep -q arm64
-/usr/bin/file "$APP_PATH/Contents/MacOS/AutoMAAUpdater" | /usr/bin/grep -q arm64
 ./scripts/smoke-test-app.sh "$APP_PATH"
 
 /usr/bin/hdiutil detach "$MOUNT_DIR" >/dev/null
