@@ -41,10 +41,10 @@ BUNDLE_IDENTIFIER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PR
 
 /bin/rm -rf -- "$APP_DIR"
 /bin/mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
-/bin/cp "$BIN_DIR/AutoMAA" "$APP_DIR/Contents/MacOS/AutoMAA"
-/bin/cp "$BIN_DIR/AutoMAARunner" "$APP_DIR/Contents/MacOS/AutoMAARunner"
-/bin/cp "$BIN_DIR/AutoMAAResourceProbe" "$APP_DIR/Contents/MacOS/AutoMAAResourceProbe"
-/bin/cp "$BIN_DIR/AutoMAAUpdater" "$APP_DIR/Contents/MacOS/AutoMAAUpdater"
+# Remove the linker's debug map with absolute source and object paths before signing.
+for EXECUTABLE in AutoMAA AutoMAARunner AutoMAAResourceProbe AutoMAAUpdater; do
+    /usr/bin/strip -S -o "$APP_DIR/Contents/MacOS/$EXECUTABLE" "$BIN_DIR/$EXECUTABLE"
+done
 /bin/cp "$PROJECT_DIR/scripts/Info.plist" "$APP_DIR/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_VERSION" "$APP_DIR/Contents/Info.plist"
 if [[ "$SIGNING_IDENTITY" != - ]]; then
