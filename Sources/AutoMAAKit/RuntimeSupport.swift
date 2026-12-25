@@ -174,7 +174,8 @@ enum StartupFailureClassifier {
         if isGameOffline(value) {
             return .init(
                 scope: .client,
-                guidance: "游戏连接已离线，重启客户端后仍未恢复；请先检查网络和代理是否可用，再手动进入游戏主界面；若仍无法登录，请检查维护、登录、更新或异常弹窗"
+                guidance: "游戏连接已离线，重启客户端后仍未恢复；请先检查网络和代理是否可用，再手动进入游戏主界面；若仍无法登录，请检查维护、登录、更新或异常弹窗",
+                attention: .connection
             )
         }
         if containsAny(value, [
@@ -184,7 +185,8 @@ enum StartupFailureClassifier {
         ]) {
             return .init(
                 scope: .client,
-                guidance: "网络或 MaaTools 连接异常，自动重试仍未恢复；请手动检查游戏和网络"
+                guidance: "网络或 MaaTools 连接异常，自动重试仍未恢复；请手动检查游戏和网络",
+                attention: .connection
             )
         }
         return .init(

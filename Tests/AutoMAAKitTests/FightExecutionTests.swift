@@ -460,9 +460,9 @@ private actor FightTestCommands: CommandRunning {
     func run(executable: String, arguments: [String], environment: [String: String], timeout: TimeInterval,
              observeCancellation: Bool, startupScreenshotPolicy: StartupScreenshotPolicy?,
              startupUpdateWait: StartupUpdateWait?) async throws -> CommandResult {
-        if arguments == ["dir", "cache", "--batch"] {
-            let cache = directories.root.appending(path: "maa-cache")
-            return FileManager.default.fileExists(atPath: cache.path) ? command(cache.path) : command(exit: 1)
+        if arguments.count == 3, arguments[0] == "dir", arguments[2] == "--batch" {
+            let path = directories.root.appending(path: "maa-\(arguments[1])").path
+            return FileManager.default.fileExists(atPath: path) ? command(path) : command(exit: 1)
         }
         let isStartup = try isStartupTask(arguments: arguments, environment: environment)
         if isStartup, blockStateSave {
@@ -615,6 +615,38 @@ private final class FightFixture {
 
 @MainActor
 final class FightWorkflowTests: XCTestCase {
+    private func settledFight(at date: Date, drops: String = stageDrops) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+        let time = formatter.string(from: date)
+        let reading = callback("SubTaskExtraInfo", #"{"taskchain":"Fight","subtask":"FightTimesTask","what":"SanityBeforeStage","details":{"current_sanity":12,"max_sanity":135,"report_time":"\#(time)"}}"#)
+        return [chainStart, battleStart, drops, reading,
+                callback("TaskChainCompleted", #"{"taskchain":"Fight"}"#)].joined(separator: "\n")
+    }
+
+    func testReportUsesInstalledItemNamesAndFreshSanityForThisRunOnly() async throws {
+        let fixture = try FightFixture()
+        defer { fixture.cleanup() }
+        for name in ["data", "cache", "library", "resource", "hot-update"] {
+            try FileManager.default.createDirectory(at: fixture.root.appending(path: "maa-\(name)"), withIntermediateDirectories: true)
+        }
+        try Data().write(to: fixture.root.appending(path: "maa-library/libMaaCore.dylib"))
+        try Data(#"{"30011":{"name":"源岩"}}"#.utf8).write(to: fixture.root.appending(path: "maa-resource/item_index.json"))
+        fixture.now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970) - 60)
+        let drops = callback("SubTaskExtraInfo", #"{"taskchain":"Fight","what":"StageDrops","details":{"stage":{"stageCode":"1-7"},"cur_times":1,"drops":[{"itemId":"30011","itemName":"private","quantity":4}]}}"#)
+        let (report, _) = await fixture.run([.init(result: command(), callbacks: settledFight(at: fixture.now, drops: drops))])
+        XCTAssertTrue(report.isSuccess)
+        let account = try XCTUnwrap(report.accounts.first)
+        XCTAssertEqual(account.battles.map(\.stage), ["1-7"])
+        XCTAssertEqual(account.drops, ["源岩 × 4"])
+        XCTAssertEqual(account.sanity, SanityReading(current: 12, maximum: 135, observedAt: fixture.now))
+
+        let (resumed, calls) = await fixture.run([])
+        XCTAssertTrue(calls.isEmpty)
+        XCTAssertTrue(resumed.accounts.allSatisfy { $0.battles.isEmpty && $0.drops.isEmpty && $0.sanity == nil })
+    }
+
     func testSanityIsRestoredAfterRejectedStageButStaysStaleAfterMissingCallbacks() async throws {
         for (reply, reliable) in [(navigationFailure, true), ("", false)] {
             let fixture = try FightFixture()
@@ -635,18 +667,10 @@ final class FightWorkflowTests: XCTestCase {
         let fixture = try FightFixture()
         defer { fixture.cleanup() }
         let store = AccountSanityStore(directories: fixture.directories)
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
         fixture.now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970) - 60)
-        func settledFight(at date: Date) -> String {
-            let time = formatter.string(from: date)
-            let reading = callback("SubTaskExtraInfo", #"{"taskchain":"Fight","subtask":"FightTimesTask","what":"SanityBeforeStage","details":{"current_sanity":12,"max_sanity":135,"report_time":"\#(time)"}}"#)
-            return [chainStart, battleStart, stageDrops, reading,
-                    callback("TaskChainCompleted", #"{"taskchain":"Fight"}"#)].joined(separator: "\n")
-        }
         let (older, _) = await fixture.run([.init(result: command(), callbacks: settledFight(at: fixture.now.addingTimeInterval(-120)))])
         XCTAssertTrue(older.isSuccess)
+        XCTAssertNil(older.accounts.first?.sanity)
         XCTAssertNil(try store.load().reading(client: fixture.client, account: fixture.account))
         let (first, _) = await fixture.run([.init(result: command(), callbacks: settledFight(at: fixture.now))], request: .newRound)
         XCTAssertTrue(first.isSuccess)
@@ -2030,6 +2054,9 @@ final class FightWorkflowTests: XCTestCase {
             if regularRuns { XCTAssertTrue(event.log.details?.contains("常规：源岩 × 6") == true) }
             XCTAssertEqual(event.log.fightResult?.times, regularRuns ? 5 : 2)
             XCTAssertEqual(event.log.executedFightPhases?.map(\.times), regularRuns ? [2, 3] : [2, 0])
+            XCTAssertEqual(report.accounts.first?.battles.map(\.count), regularRuns ? [2, 3] : [2, 0])
+            XCTAssertEqual(report.accounts.first?.battles.first?.stage, "剿灭")
+            XCTAssertTrue(report.accounts.first?.drops.isEmpty == true, "Never forward raw CLI drop text")
             XCTAssertEqual(event.log.executedFightPhases?.first?.totalDrops, "合成玉 × 740")
             XCTAssertEqual(report.pendingWeeklyAnnihilation, 0)
         }
@@ -2108,6 +2135,7 @@ final class FightWorkflowTests: XCTestCase {
         XCTAssertEqual(calls.count, 1)
         XCTAssertEqual(try parameters(calls[0])["stage"] as? String, "1-7", "Retry uses the frozen stage")
         XCTAssertEqual(fixture.state.fightResults?[fixture.step.key]?.times, 1, "This run must not recount an earlier phase")
+        XCTAssertEqual(resumed.accounts.first?.battles.map(\.stage), ["1-7"])
         let event = try XCTUnwrap(fixture.runtime.events.last { $0.message.contains("：理智作战") && $0.log.fightResult != nil })
         XCTAssertFalse(event.message.contains("剿灭"))
         XCTAssertEqual(event.log.executedFightPhases?.map(\.stage), ["1-7"])

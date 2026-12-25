@@ -3016,7 +3016,7 @@ final class AutoMAAKitTests: XCTestCase {
         XCTAssertEqual(digest.runID, id)
         XCTAssertEqual(digest.planID, plan.id)
         XCTAssertEqual(digest.outcome, .completed)
-        XCTAssertEqual(digest.accounts, [.init(resolved: 1, total: 1)])
+        XCTAssertEqual(digest.accounts, [.init(number: 1, client: .official, resolved: 1, total: 1, completed: [.recruit])])
         XCTAssertEqual(delivered, [report.notices])
         XCTAssertEqual(report.notices.map(\.kind), [.highRarityRecruit(level: 6), .highRarityRecruit(level: 5)])
         let entries = try HistoryStore(directories: AppDirectories(root: root)).readEntries()
@@ -3989,7 +3989,7 @@ final class AutoMAAKitTests: XCTestCase {
         let warning = try XCTUnwrap(entries.first { $0.phase == .attention })
 
         XCTAssertEqual(report.unexecutedSteps, 2)
-        XCTAssertEqual(report.accounts.map(\.attention), [.client, .client])
+        XCTAssertEqual(report.accounts.map(\.attention), [.connection, .connection])
         XCTAssertEqual(report.failedSteps, 0)
         XCTAssertEqual(
             warning.message,
@@ -4061,7 +4061,10 @@ final class AutoMAAKitTests: XCTestCase {
         let tasks = await commands.calls(for: "run")
         XCTAssertEqual(report.unexecutedSteps, 1)
         XCTAssertEqual(report.runSummary?.completedSteps, 1)
-        XCTAssertEqual(report.accounts, [.init(total: 1, attention: .account), .init(resolved: 1, total: 1)])
+        XCTAssertEqual(report.accounts, [
+            .init(number: 1, client: .official, total: 1, attention: .account),
+            .init(number: 2, client: .official, resolved: 1, total: 1, completed: [.award])
+        ])
         XCTAssertEqual(startups.count, 3)
         XCTAssertEqual(tasks.count, 1)
         XCTAssertFalse(runtime.events.contains { $0.message.contains("正在重启客户端") })

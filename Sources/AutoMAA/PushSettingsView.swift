@@ -209,7 +209,7 @@ private struct PushEditor: View {
             if events.isEmpty {
                 Text("请至少选择一项推送内容。").foregroundStyle(.orange).font(.caption)
             }
-            Text("手动和定时运行都适用。每次合并多账号结果，公招单独提醒。仅显示方案和账号序号，不发送名称、截图或日志。")
+            Text("群成员可看到账号序号、服务器、任务结果、关卡、掉落和预计理智。公招单独提醒。不发送自定义名称、截图或日志。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }

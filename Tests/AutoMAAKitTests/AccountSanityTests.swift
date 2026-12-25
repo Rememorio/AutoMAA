@@ -3,6 +3,33 @@ import XCTest
 @testable import AutoMAAKit
 
 final class AccountSanityTests: XCTestCase {
+    func testEstimateRecoversEverySixMinutesAndPreservesOverCapReadings() throws {
+        let at = Date(timeIntervalSince1970: 1_700_000_000)
+        let reading = SanityReading(current: 133, maximum: 135, observedAt: at)
+        XCTAssertEqual(reading.estimate(at: at)?.current, 133)
+        XCTAssertEqual(reading.estimate(at: at.addingTimeInterval(359))?.current, 133)
+        let estimate = try XCTUnwrap(reading.estimate(at: at.addingTimeInterval(360)))
+        XCTAssertEqual(estimate.current, 134)
+        XCTAssertEqual(estimate.fullAt, at.addingTimeInterval(720))
+        XCTAssertEqual(reading.estimate(at: at.addingTimeInterval(86_399))?.current, 135)
+
+        for current in [135, 160] {
+            let full = SanityReading(current: current, maximum: 135, observedAt: at)
+            XCTAssertEqual(full.estimate(at: at.addingTimeInterval(720))?.current, current)
+            XCTAssertEqual(full.estimate(at: at.addingTimeInterval(720))?.fullAt, at)
+        }
+    }
+
+    func testEstimateExcludesInvalidUnreliableFutureAndDayOldReadings() {
+        let at = Date(timeIntervalSince1970: 1_700_000_000)
+        let reading = SanityReading(current: 64, maximum: 135, observedAt: at)
+        XCTAssertNil(reading.estimate(at: at.addingTimeInterval(-1)))
+        XCTAssertNil(reading.estimate(at: at.addingTimeInterval(86_400)))
+        XCTAssertNil(SanityReading(current: 64, maximum: 135, observedAt: at, isReliable: false).estimate(at: at))
+        XCTAssertNil(SanityReading(current: -1, maximum: 135, observedAt: at).estimate(at: at))
+        XCTAssertNil(SanityReading(current: 64, maximum: 211, observedAt: at).estimate(at: at))
+    }
+
     func testStoreKeepsSnapshotsSeparateAcrossClientsAccountsAndServers() throws {
         let directories = AppDirectories(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
         defer { try? FileManager.default.removeItem(at: directories.root) }

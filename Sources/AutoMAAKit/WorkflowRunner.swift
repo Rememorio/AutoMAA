@@ -23,10 +23,17 @@ private struct TaskRunOutcome {
     var fightResult: FightResult? = nil
     var fightDescription: String? = nil
     var executedFightPhases: [FightResult] = []
+    var drops = FightDrops()
     var commandCancelled = false
     var heldEarlierBatch = false
     var expiredBeforeDispatch = false
     var rejectedStageBeforeStart = false
+
+    var currentBattles: ArraySlice<FightResult> {
+        // A held, undispatched batch refers to evidence from a previous run.
+        let held = heldEarlierBatch && !succeeded && !expiredBeforeDispatch
+        return executedFightPhases.dropLast(held ? 1 : 0)
+    }
 
     func summarizingFightPhases(_ phases: [(kind: FightKind, result: FightResult)]) -> Self {
         var outcome = self
@@ -336,6 +343,9 @@ public final class WorkflowRunner {
             return report
         }
         currentPlanID = plan.id
+        // Keep the plan's numbering when retrying a single account or resuming across server resets.
+        let accountIDs = configuration.clients.filter(\.enabled).flatMap { $0.accounts.filter(plan.includes).map(\.id) }
+        let accountNumbers = Dictionary(zip(accountIDs, 1...), uniquingKeysWith: { first, _ in first })
         defer {
             currentPlanID = nil
             currentRoundID = nil
@@ -589,7 +599,11 @@ public final class WorkflowRunner {
         let targets = activeClients.flatMap { client in
             client.accounts.filter(plan.includes).map { (client, $0) }
         }
-        report.accounts = targets.map { _ in RunDigest.Account(total: plan.enabledTasks.count) }
+        report.accounts = targets.enumerated().map { index, target in
+            RunDigest.Account(number: accountNumbers[target.1.id] ?? index + 1,
+                              client: target.0.kind, total: plan.enabledTasks.count)
+        }
+        var itemNames: [String: String]?
         signal?(.started(runID: runID, at: runDate, accountCount: targets.count))
         var accountOffset = 0
         clientLoop: for client in activeClients {
@@ -794,7 +808,7 @@ public final class WorkflowRunner {
                         }
                         if state.fightResults?[key]?.status != .unconfirmed {
                             report.failedSteps += 1
-                            report.accounts[ordinal].failed = true
+                            report.accounts[ordinal].failures.append(task)
                         }
                         visitedSteps += 1
                         emit(
@@ -811,7 +825,7 @@ public final class WorkflowRunner {
                     }
                     report.notices.append(contentsOf: outcome.notices)
                     if !outcome.notices.isEmpty {
-                        signal?(.recruitment(account: ordinal + 1, highestRarity: outcome.notices.compactMap(\.recruitRarity).max(),
+                        signal?(.recruitment(account: report.accounts[ordinal].number, highestRarity: outcome.notices.compactMap(\.recruitRarity).max(),
                                             count: outcome.notices.count))
                         let delivered = if let noticeSink {
                             await noticeSink(outcome.notices, plan.id).wasDelivered
@@ -823,6 +837,17 @@ public final class WorkflowRunner {
                         }
                     }
                     visitedSteps += 1
+                    if task == .fight {
+                        report.accounts[ordinal].battles = outcome.currentBattles.map {
+                            RunDigest.Battle($0, sensitiveValues: currentSensitiveValues)
+                        }
+                        if !outcome.drops.isEmpty, let resource = locations?.installation?.resource {
+                            if itemNames == nil {
+                                itemNames = await Task.detached(priority: .utility) { FightDrops.itemNames(in: resource) }.value
+                            }
+                            report.accounts[ordinal].drops = outcome.drops.highlights(in: itemNames ?? [:], sensitiveValues: currentSensitiveValues)
+                        }
+                    }
                     if let result = outcome.fightResult {
                         if outcome.expiredBeforeDispatch, result.status == .unconfirmed {
                             var previous = result
@@ -864,6 +889,7 @@ public final class WorkflowRunner {
                             break accountLoop
                         }
                         if outcome.fightResult == nil {
+                            report.accounts[ordinal].completed.append(task)
                             emit(
                                 .runningTask,
                                 "\(accountText(account))：\(task.title)\(outcome.recoveredAfterRetry ? "重试后" : "")已完成",
@@ -876,7 +902,7 @@ public final class WorkflowRunner {
                         }
                     } else {
                         report.failedSteps += 1
-                        report.accounts[ordinal].failed = true
+                        report.accounts[ordinal].failures.append(task)
                         if outcome.fightResult == nil {
                             emit(
                                 .runningTask,
@@ -932,8 +958,13 @@ public final class WorkflowRunner {
         }
 
         if Task.isCancelled { report.cancelled = true }
+        let sanity = report.accounts.contains { !$0.battles.isEmpty } ? try? accountSanityStore.load() : nil
         var completedSteps = 0
         for (index, (client, account)) in targets.enumerated() {
+            if !report.accounts[index].battles.isEmpty, let reading = sanity?.reading(client: client, account: account),
+               reading.isReliable, reading.observedAt >= runDate {
+                report.accounts[index].sanity = reading
+            }
             for task in plan.enabledTasks {
                 let key = checkpointKey(plan: plan, client: client, account: account, task: task)
                 if state.isResolved(key) {
@@ -2262,6 +2293,7 @@ public final class WorkflowRunner {
                     isSupplement: isSupplement, includingUncertain: includingUncertain
                 )
             }
+            if let previous = lastOutcome { outcome.drops.merge(previous.drops) }
             lastOutcome = outcome
             guard let result = outcome.fightResult else { return outcome.summarizingFightPhases(phases) }
             if !outcome.expiredBeforeDispatch || result.status != .unconfirmed {
@@ -2281,7 +2313,7 @@ public final class WorkflowRunner {
             return TaskRunOutcome(succeeded: true, recoveredAfterRetry: false, notices: lastOutcome?.notices ?? [],
                                   failureDetails: nil, fightResult: handled,
                                   fightDescription: "：" + (phases.map { "剿灭" + $0.result.description } + ["常规" + handled.description]).joined(separator: "；"),
-                                  executedFightPhases: phases.map(\.result))
+                                  executedFightPhases: phases.map(\.result), drops: lastOutcome?.drops ?? FightDrops())
         }
         if let lastOutcome { return lastOutcome.summarizingFightPhases(phases) }
         let result = progress.regular ?? FightResult(status: .unconfirmed, reason: .missingEvidence)
@@ -2523,7 +2555,7 @@ public final class WorkflowRunner {
                     catch { reportSanityStoreError(error, client: client, account: account) }
                 }
                 return TaskRunOutcome(succeeded: fightResult.isResolved, recoveredAfterRetry: false, notices: [],
-                                      failureDetails: shortOutput(result), fightResult: fightResult,
+                                      failureDetails: shortOutput(result), fightResult: fightResult, drops: evidence.observation.drops,
                                       commandCancelled: result.cancelled || Task.isCancelled,
                                       rejectedStageBeforeStart: FightStagePolicy.canChangeStage(after: fightResult)
                                         && evidence.observation.rejectedBeforeStart(plan.fight.stage))

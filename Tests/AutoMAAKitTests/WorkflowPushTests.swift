@@ -43,12 +43,13 @@ struct WorkflowPushTests {
         #expect(composer.message(for: .started(runID: id, at: now, accountCount: 2)) == nil)
         var report = WorkflowReport(succeededSteps: 2, unexecutedSteps: 2, totalSteps: 4,
                                     attentionMessages: ["private-diagnostic"])
-        report.accounts = [.init(resolved: 2, total: 2), .init(total: 2, attention: .update)]
+        report.accounts = [.init(number: 1, client: .official, resolved: 2, total: 2, completed: [.recruit, .infrast]),
+                           .init(number: 2, client: .yoStarJP, total: 2, attention: .update)]
         let signal = WorkflowSignal.finished(.init(runID: id, planID: plan.id, report: report,
                                                    finishedAt: now.addingTimeInterval(61)))
         let result = composer.message(for: signal)
         let message = try #require(result)
-        #expect(message.lines.contains { $0.contains("账号 1") && $0.contains("2/2") })
+        #expect(message.lines.contains { $0.contains("账号 1") && $0.contains("公开招募、基建") })
         #expect(message.lines.contains { $0.contains("账号 2") && $0.contains("游戏更新") })
         #expect(message.footer.contains("定时运行"))
         #expect(message.footer.contains("1 分 1 秒"))
@@ -61,6 +62,78 @@ struct WorkflowPushTests {
         let blocked = RunDigest(runID: id, planID: plan.id, report: .init(fatalError: "private"), finishedAt: now)
         #expect(composer.message(for: .finished(blocked))?.tone == .failure)
         #expect(onlyAttention.message(for: .finished(blocked)) == nil)
+    }
+
+    @Test("one card groups daily tasks and shows only observed battle details and reliable sanity")
+    func battleSummary() throws {
+        let now = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 15, hour: 22)))
+        let tasks: [TaskKind] = [.recruit, .infrast, .award]
+        let fight = FightResult(status: .completed, stage: "1-7", times: 6, totalDrops: "private")
+        var report = WorkflowReport(succeededSteps: 8, totalSteps: 8)
+        report.accounts = [
+            .init(number: 1, client: .official, resolved: 4, total: 4, completed: tasks,
+                  battles: [.init(fight, sensitiveValues: [])], drops: ["源岩 × 8"],
+                  sanity: .init(current: 10, maximum: 135, observedAt: now.addingTimeInterval(-360))),
+            .init(number: 3, client: .yoStarJP, resolved: 4, total: 4, completed: tasks,
+                  battles: [.init(.init(status: .unnecessary, reason: .insufficientSanity), sensitiveValues: [])],
+                  sanity: .init(current: 28, maximum: 135, observedAt: now, isReliable: false))
+        ]
+        let message = try compose(report, at: now)
+        #expect(message.lines.filter { $0.contains("公开招募、基建、领取奖励") }.count == 1)
+        let first = try #require(message.lines.first { $0.contains("账号 1") })
+        #expect(first.contains("1-7 × 6"))
+        #expect(first.contains("已识别掉落") && first.contains("源岩 × 8"))
+        #expect(first.contains("预计理智 11/135 · 明天 10:24 回满"))
+        let second = try #require(message.lines.first { $0.contains("账号 3") })
+        #expect(second.contains("日服") && second.contains("理智不足") && !second.contains("预计理智"))
+        #expect(!message.lines.joined().contains("private"))
+        #expect(RunDigest.Battle(fight, sensitiveValues: ["1-7"]).stage == "作战")
+    }
+
+    @Test("a stopped client does not mark undispatched accounts complete or replay earlier results")
+    func incomplete() throws {
+        var report = WorkflowReport(unexecutedSteps: 1, totalSteps: 3, fatalError: "private")
+        report.accounts = [
+            .init(number: 1, client: .official, resolved: 1, total: 1),
+            .init(number: 2, client: .official, total: 1, unconfirmed: true,
+                  battles: [.init(.init(status: .unconfirmed, stage: "1-7", times: 1, reason: .unexpectedStage),
+                                  sensitiveValues: [])]),
+            .init(number: 3, client: .yoStarJP, total: 1)
+        ]
+        let lines = try compose(report).lines
+        #expect(lines.contains("1 个账号此前已处理"))
+        #expect(lines.contains { $0.contains("账号 2") && $0.contains("关卡") && $0.contains("待确认") })
+        #expect(lines.contains { $0.contains("账号 3") && $0.contains("未执行") && !$0.contains("完成") })
+    }
+
+    @Test("alerts are first and large summaries fit the Runner and Feishu size limits")
+    func largeSummary() throws {
+        var report = WorkflowReport(succeededSteps: 60, failedSteps: 1, totalSteps: 61)
+        report.accounts = (1...60).map {
+            .init(number: $0, client: .official, resolved: 1, total: 1, completed: [.award],
+                  drops: Array(repeating: String(repeating: "素材", count: 12) + " × 999999", count: 3))
+        }
+        report.accounts.append(.init(number: 61, client: .yoStarJP, total: 1, failures: [.infrast], attention: .connection))
+        let message = try compose(report)
+        let first = try #require(message.lines.first { $0.hasPrefix("账号 ") })
+        #expect(first.contains("账号 61") && first.contains("基建失败") && first.contains("连接"))
+        #expect(message.lines.contains { $0.hasPrefix("另有 ") })
+        let request = PushRequest(provider: "feishu", command: .send(UUID(), message))
+        #expect(try JSONEncoder().encode(request).count < 16_384)
+        let credentials = try FeishuCredentials(["address": "https://open.feishu.cn/open-apis/bot/v2/hook/" + UUID().uuidString])
+        let body = try #require(FeishuChannel(credentials: credentials).request(for: message, at: Date()).httpBody)
+        let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        let card = try #require(json["card"] as? [String: Any])
+        let elements = try #require(card["elements"] as? [[String: Any]])
+        #expect(elements.count == message.lines.count + 2)
+    }
+
+    private func compose(_ report: WorkflowReport, at date: Date = Date()) throws -> PushMessage {
+        let plan = AutomationPlan(name: "private")
+        var composer = PushComposer(events: PushEvent.defaults, plan: plan, planNumber: 1, scheduled: true)
+        let digest = RunDigest(runID: UUID(), planID: plan.id, report: report, finishedAt: date)
+        let message = composer.message(for: .finished(digest))
+        return try #require(message)
     }
 
     @Test("ordered delivery is independent of system notifications, failures and destination changes")
