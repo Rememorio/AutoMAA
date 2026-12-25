@@ -18,6 +18,16 @@ public struct SanityReading: Codable, Equatable, Sendable {
         // MaaCore's SanityResult can report over-cap sanity after a refill.
         (0...Int(Int32.max)).contains(current) && (82...210).contains(maximum)
     }
+
+    public func estimate(at now: Date) -> (current: Int, fullAt: Date)? {
+        let elapsed = now.timeIntervalSince(observedAt)
+        guard isReliable, Self.isValid(current: current, maximum: maximum),
+              elapsed >= 0, elapsed < 24 * 3600 else { return nil }
+        let missing = max(0, maximum - current)
+        let interval: TimeInterval = 6 * 60
+        return (current + min(missing, Int(elapsed / interval)),
+                observedAt.addingTimeInterval(Double(missing) * interval))
+    }
 }
 
 public struct AccountSanityState: Codable, Equatable, Sendable {

@@ -65,15 +65,9 @@ struct PushComposer {
             tone = digest.outcome == .failed ? .failure : .warning
         }
 
-        var lines: [String] = []
-        if let steps = digest.steps { lines.append(steps.completionDescription) }
-        let rows = digest.accounts.enumerated().map { index, account in
-            "账号 \(index + 1)　\(account.resolved)/\(account.total) 已处理" + account.detail
-        }
-        lines.append(contentsOf: rows.prefix(30))
-        if rows.count > 30 { lines.append("另有 \(rows.count - 30) 个账号，详见运行记录。") }
+        var lines = digest.summaryLines()
         if digest.outcome != .completed {
-            lines.append("请在 Mac 的运行记录中查看原因。")
+            lines.append("打开 Mac 上的「运行记录」查看详情。")
         }
         var footer = source
         if let start = startedAt {
@@ -91,21 +85,88 @@ struct PushComposer {
     }
 }
 
-private extension RunDigest.Account {
-    var detail: String {
-        switch attention {
-        case .update: " · 请检查游戏更新"
-        case .login: " · 请检查登录状态"
-        case .maintenance: " · 可能正在维护"
-        case .account: " · 请检查账号匹配"
-        case .screenCapture: " · 缺少录屏权限"
-        case .timeout: " · 执行超时"
-        case .client: " · 请检查客户端"
-        case nil:
-            if unconfirmed { " · 作战待确认" }
-            else if failed { " · 有步骤失败" }
-            else { "" }
+private extension RunDigest {
+    func summaryLines() -> [String] {
+        let pending = accounts.filter(\.needsReview)
+        let active = accounts.filter { !$0.needsReview && (!$0.battles.isEmpty || !$0.completed.isEmpty) }
+        let carried = accounts.count - active.count - pending.count
+        var lines: [String] = []
+        if let steps, steps.totalSteps > 0 {
+            lines.append(steps.completionDescription)
         }
+        if carried > 0 { lines.append("\(carried) 个账号此前已处理") }
+
+        // Keep alerts visible even when the full plan is too large for a single card.
+        let rows = pending + active
+        let common = rows.count > 1 ? rows.dropFirst().reduce(rows.first?.completed ?? []) { tasks, account in
+            tasks.filter(account.completed.contains)
+        } : []
+        if !common.isEmpty {
+            lines.append("均已完成 · " + common.map(\.title).joined(separator: "、"))
+        }
+        var bytes = 0
+        for (index, account) in rows.enumerated() {
+            let row = account.summary(at: finishedAt, excluding: common)
+            bytes += row.utf8.count
+            if index >= 30 || bytes > 12_000 {
+                lines.append("另有 \(rows.count - index) 个账号，详见运行记录。")
+                break
+            }
+            lines.append(row)
+        }
+        return lines
+    }
+}
+
+private extension RunDigest.Account {
+    var needsReview: Bool { attention != nil || unconfirmed || !failures.isEmpty || resolved < total }
+
+    func summary(at date: Date, excluding common: [TaskKind]) -> String {
+        var header = ["账号 \(number)", client.title]
+        if needsReview { header.append("\(resolved)/\(total) 已处理") }
+        var lines = [header.joined(separator: " · ")]
+        if !failures.isEmpty { lines.append(failures.map(\.title).joined(separator: "、") + "失败") }
+        if unconfirmed { lines.append("作战待确认，请核对结算记录") }
+        if let attention {
+            let action = switch attention {
+            case .update: "请检查游戏更新"
+            case .login: "请检查登录状态"
+            case .maintenance: "可能正在维护"
+            case .account: "请检查账号匹配"
+            case .screenCapture: "请授予录屏权限"
+            case .timeout: "执行超时"
+            case .connection: "连接异常，请检查网络和 MaaTools"
+            case .client: "请检查游戏客户端"
+            }
+            lines.append(action)
+        }
+        if !battles.isEmpty { lines.append(battles.map(\.summary).joined(separator: " · ")) }
+        if !drops.isEmpty { lines.append("已识别掉落　" + drops.joined(separator: "、")) }
+        if let sanity, let estimate = sanity.estimate(at: date) {
+            let calendar = Calendar.current
+            let day = calendar.isDate(estimate.fullAt, inSameDayAs: date) ? "" : "明天 "
+            let time = String(format: "%02d:%02d", calendar.component(.hour, from: estimate.fullAt),
+                              calendar.component(.minute, from: estimate.fullAt))
+            let full = estimate.fullAt <= date ? "已满" : "\(day)\(time) 回满"
+            lines.append("预计理智 \(estimate.current)/\(sanity.maximum) · \(full)")
+        }
+        let tasks = completed.filter { !common.contains($0) }
+        if !tasks.isEmpty { lines.append("已完成 · " + tasks.map(\.title).joined(separator: "、")) }
+        if lines.count == 1 {
+            lines[0] += needsReview ? " · 尚有任务未执行" : " · 完成"
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
+private extension RunDigest.Battle {
+    var summary: String {
+        if count > 0 {
+            let result = lowerBound ? "\(stage) 至少 \(count) 次" : "\(stage) × \(count)"
+            guard let reason, reason != .timesLimit else { return result }
+            return result + "（" + (reason == .weeklyLimit ? "本周奖励已满" : reason.recordedTitle) + "）"
+        }
+        return stage + " · " + (reason?.recordedTitle ?? "未确认结算")
     }
 }
 

@@ -15,8 +15,10 @@ let package = Package(
         .executable(name: "AutoMAAUpdater", targets: ["AutoMAAUpdater"]),
     ],
     targets: [
+        .target(name: "KeychainInteraction"),
         .target(
             name: "AutoMAAKit",
+            dependencies: ["KeychainInteraction"],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("UserNotifications"),

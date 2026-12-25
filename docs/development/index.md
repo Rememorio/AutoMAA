@@ -12,7 +12,11 @@ swift test --parallel
 open -n .build/AutoMAA.app --args --data-directory "$(mktemp -d)"
 ```
 
-构建脚本使用当前 Xcode 选定的 macOS SDK，检查四个可执行文件的链接 SDK 版本。最后一条命令启动独立实例，临时目录隔离配置、日志和 LaunchAgent，同时关闭系统 LaunchAgent 集成与自动更新检查。界面测试始终使用隔离目录。
+构建脚本使用当前 Xcode 选定的 macOS SDK，检查四个可执行文件的链接 SDK 版本。
+
+**界面验收用最后一条命令启动。** `--data-directory` 将配置、日志和 LaunchAgent 文件放在临时目录，关闭系统定时任务同步和自动更新检查。直接双击开发版可能让日常定时任务改用开发版 Runner。
+
+不同实例共用系统钥匙串。推送自动化测试用假凭据和模拟网络响应。
 
 ## 代码从哪里看
 

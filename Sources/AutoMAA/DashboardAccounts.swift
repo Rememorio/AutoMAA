@@ -26,17 +26,13 @@ struct DashboardSanity {
             return
         }
         observedAt = reading.observedAt
-        let elapsed = now.timeIntervalSince(reading.observedAt)
-        guard reading.isReliable, elapsed < 24 * 3600 else {
+        guard let (current, full) = reading.estimate(at: now) else {
             metric = .init(title: "上次理智", value: "\(reading.current) / \(reading.maximum)",
                            detail: reading.isReliable ? "读数已超过一天" : "后续理智待复核")
             fullAt = nil
             return
         }
-        let missing = max(0, reading.maximum - reading.current)
-        let full = reading.observedAt.addingTimeInterval(Double(missing) * 360)
-        let current = reading.current + min(missing, Int(elapsed / 360))
-        let detail = if missing == 0 { "识别时已满" }
+        let detail = if reading.current >= reading.maximum { "识别时已满" }
             else if full <= now { "预计已回满" }
             else { DashboardScheduleState.scheduled(full).title(relativeTo: now, calendar: calendar) + " 回满" }
         fullAt = full

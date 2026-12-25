@@ -6,7 +6,7 @@ import Testing
 @Suite("Push settings")
 @MainActor
 struct PushSettingsTests {
-    @Test("drafts are private, edits preserve a disabled bot, replacement rolls back if persistence fails")
+    @Test("saving tests the new key through a fresh Runner and rolls back failed tests and edits")
     func edit() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "feishu-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -20,8 +20,12 @@ struct PushSettingsTests {
         request="$(/bin/cat)"
         case "$request" in
           *'"create"'*'fixture-key'*) echo create >> operations ;;
+          *'fixture-key'*) exit 1 ;;
+          *'"authorize"'*) echo authorize >> operations ;;
+          *'"send"'*)
+            echo send >> operations
+            if [[ -f fail ]]; then echo keychain; exit 1; fi ;;
           *'"remove"'*) echo remove >> operations ;;
-          *'"test"'*) echo test >> operations ;;
           *) exit 1 ;;
         esac
         echo ok
@@ -33,8 +37,6 @@ struct PushSettingsTests {
                              allowsAutomaticMAAMaintenance: false, runnerExecutableURL: runner)
         let credentials = ["address": "https://open.feishu.cn/open-apis/bot/v2/hook/00000000-0000-0000-0000-000000000000",
                            "secret": "fixture-key"]
-        try await PushService(provider: .feishu, runner: runner, credentialID: UUID()).test(credentials)
-        #expect(model.configuration.notifications[.feishu] == nil)
         try await model.applyPushSettings(for: .feishu, previous: nil, credentials: credentials, events: [.failure], remove: false)
         var settings = try #require(model.configuration.notifications[.feishu])
         #expect(settings.enabled)
@@ -46,6 +48,14 @@ struct PushSettingsTests {
         settings.events = [.attention]
         #expect(try ConfigurationStore(directories: dirs).load().notifications[.feishu] == settings)
 
+        let fail = root.appending(path: "fail")
+        try Data().write(to: fail)
+        await #expect(throws: PushError.keychain) {
+            try await model.applyPushSettings(for: .feishu, previous: settings, credentials: credentials, events: [.started], remove: false)
+        }
+        #expect(model.configuration.notifications[.feishu] == settings)
+        #expect(try ConfigurationStore(directories: dirs).load().notifications[.feishu] == settings)
+        try FileManager.default.removeItem(at: fail)
         try FileManager.default.removeItem(at: dirs.configuration)
         try FileManager.default.createDirectory(at: dirs.configuration, withIntermediateDirectories: false)
         await #expect(throws: CocoaError.self) {
@@ -56,6 +66,11 @@ struct PushSettingsTests {
         try await model.applyPushSettings(for: .feishu, previous: settings, credentials: nil, events: [], remove: true)
         #expect(try ConfigurationStore(directories: dirs).load().notifications[.feishu] == nil)
         let actions = try String(contentsOf: root.appending(path: "operations"), encoding: .utf8)
-        #expect(actions.split(separator: "\n") == ["test", "create", "create", "remove", "remove"])
+        #expect(actions.split(separator: "\n") == [
+            "create", "authorize", "send",
+            "create", "authorize", "send", "remove",
+            "create", "authorize", "send", "remove",
+            "remove"
+        ])
     }
 }

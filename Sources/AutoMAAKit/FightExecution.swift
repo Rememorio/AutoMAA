@@ -262,6 +262,7 @@ struct FightObservation: Sendable {
 
     private(set) var stage: String?
     private(set) var times = 0
+    private(set) var drops = FightDrops()
     private var awaitingSettlement = false
     private var insufficientSanity = false
     private var weeklyLimit = false
@@ -414,7 +415,13 @@ struct FightObservation: Sendable {
         guard event["what"] as? String == "StageDrops" else { return }
         let limit = details["annihilation_weekly_process"] as? [Int]
         let hasWeeklyProgress = limit.map { $0.count == 2 && $0[0] >= 0 && $0[1] > 0 } == true
-        if details["stage"] is [String: Any], details["drops"] is [[String: Any]] {
+        if details["stage"] is [String: Any], let items = details["drops"] as? [[String: Any]] {
+            // Only drops describe this settlement. The stats array is cumulative.
+            for item in items.prefix(128) {
+                if let id = item["itemId"] as? String, let quantity = Self.coreInteger(item["quantity"]) {
+                    drops.add(id, quantity: quantity)
+                }
+            }
             if missingDropRuns > 0, !awaitingSettlement { hasSettlementGap = true }
             dropReadback = nil
             expectedFinished = nil

@@ -49,13 +49,14 @@ struct FeishuChannel: NotificationChannel {
         case .warning: "orange"
         case .failure: "red"
         }
+        var elements: [[String: Any]] = message.lines.map {
+            ["tag": "div", "text": ["tag": "plain_text", "content": $0]]
+        }
+        elements.append(["tag": "hr"])
+        elements.append(["tag": "note", "elements": [["tag": "plain_text", "content": message.footer]]])
         let card: [String: Any] = [
             "header": ["template": template, "title": ["tag": "plain_text", "content": "AutoMAA · " + message.title]],
-            "elements": [
-                ["tag": "div", "text": ["tag": "plain_text", "content": message.lines.joined(separator: "\n")]],
-                ["tag": "hr"],
-                ["tag": "note", "elements": [["tag": "plain_text", "content": message.footer]]]
-            ]
+            "elements": elements
         ]
         var payload: [String: Any] = ["msg_type": "interactive", "card": card]
         if !credentials.secret.isEmpty {
@@ -87,7 +88,7 @@ struct FeishuChannel: NotificationChannel {
         } catch let error as PushError {
             throw error
         } catch let error as URLError where error.code == .timedOut {
-            throw PushError.timeout
+            throw PushError.networkTimeout
         } catch {
             throw PushError.offline
         }

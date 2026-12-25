@@ -4,14 +4,42 @@ import Foundation
 public struct RunDigest: Equatable, Sendable {
     public enum Outcome: Sendable { case completed, partial, failed, stopped }
     public enum Attention: Sendable {
-        case update, login, maintenance, account, screenCapture, timeout, client
+        case update, login, maintenance, account, screenCapture, timeout, connection, client
     }
     public struct Account: Equatable, Sendable {
+        var number: Int
+        var client: ClientKind
         var resolved = 0
         var total = 0
-        var failed = false
+        var completed: [TaskKind] = []
+        var failures: [TaskKind] = []
         var unconfirmed = false
         var attention: Attention?
+        var battles: [Battle] = []
+        var drops: [String] = []
+        var sanity: SanityReading?
+    }
+
+    struct Battle: Equatable, Sendable {
+        let stage: String
+        let count: Int
+        let lowerBound: Bool
+        let reason: FightStopReason?
+
+        init(_ result: FightResult, sensitiveValues: [String]) {
+            count = result.times
+            lowerBound = (result.unrecognizedSettlements ?? 0) > 0
+            reason = result.reason
+            if result.kind == .annihilation {
+                stage = "剿灭"
+            } else if let code = FightStagePolicy.regularStage(from: result.stage ?? "", times: count),
+                      code.utf8.count <= 24, code.wholeMatch(of: /[A-Z0-9]{1,6}(?:-[A-Z0-9]{1,6}){1,4}/) != nil,
+                      SensitiveDataRedactor.redact(code, sensitiveValues: sensitiveValues) == code {
+                stage = code
+            } else {
+                stage = "作战"
+            }
+        }
     }
 
     public let runID: UUID

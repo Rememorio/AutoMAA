@@ -1,4 +1,5 @@
 import Foundation
+import KeychainInteraction
 
 /// The bundled Runner is the sole Keychain client, even for a run started in the GUI.
 /// Draft credentials travel via stdin. The reply only contains a fixed status code.
@@ -10,8 +11,15 @@ struct PushRequest: Codable, Sendable {
 enum PushCommand: Codable, Sendable {
     case create(UUID, PushCredentials)
     case remove(UUID)
-    case test(PushCredentials)
+    case authorize(UUID)
     case send(UUID, PushMessage)
+
+    var timeout: TimeInterval {
+        switch self {
+        case .send: 12
+        case .authorize, .create, .remove: 300
+        }
+    }
 }
 
 public struct PushService: Sendable, NotificationChannel {
@@ -33,9 +41,10 @@ public struct PushService: Sendable, NotificationChannel {
         try await perform(.remove(credentialID))
     }
 
-    public func test(_ draft: PushCredentials?) async throws {
-        if let draft { try await perform(.test(draft)) }
-        else { try await send(.test) }
+    public func test() async throws {
+        // A one-time approval in the interactive process must not count as unattended access.
+        try await perform(.authorize(credentialID))
+        try await send(.test)
     }
 
     func send(_ message: PushMessage) async throws {
@@ -48,19 +57,44 @@ public struct PushService: Sendable, NotificationChannel {
         let result: CommandResult
         do {
             result = try await CommandRunner(standardInput: data).run(
-                executable: runner.path, arguments: ["--push"], timeout: 12)
+                executable: runner.path, arguments: ["--push"], timeout: command.timeout)
         } catch { throw PushError.unavailable }
-        if result.timedOut { throw PushError.timeout }
+        try Self.validate(result)
+    }
+
+    static func validate(_ result: CommandResult) throws {
+        if result.timedOut {
+            let last = result.standardError.split(whereSeparator: \.isNewline)
+                .last { $0 == keychainBegin || $0 == keychainEnd }
+            throw last == keychainBegin ? PushError.keychainTimeout : .timeout
+        }
         guard result.succeeded, result.standardOutput == "ok" else {
             throw PushError(rawValue: result.standardOutput) ?? .unavailable
         }
     }
 
-    public static func handle(input: Data) async -> PushError? {
-        await handle(input: input, providers: PushProvider.all)
+    // The Runner may be terminated while macOS waits for permission. Only emit fixed markers.
+    private static let keychainBegin: Substring = "push:keychain:begin"
+    private static let keychainEnd: Substring = "push:keychain:end"
+
+    private static func withKeychain<T>(_ operation: () throws -> T) rethrows -> T {
+        func mark(_ stage: Substring) {
+            try? FileHandle.standardError.write(contentsOf: Data("\n\(stage)\n".utf8))
+        }
+        mark(keychainBegin)
+        defer { mark(keychainEnd) }
+        return try operation()
     }
 
-    static func handle(input: Data, providers: [PushProvider]) async -> PushError? {
+    public static func handle(input: Data) async -> PushError? {
+        await handle(input: input, providers: PushProvider.all) { provider, id, interactive in
+            if !interactive && !AutoMAADisableKeychainInteraction() { throw PushError.keychain }
+            return try provider.credential(id).load(interactive: interactive)
+        }
+    }
+
+    static func handle(input: Data, providers: [PushProvider],
+                       load: (PushProvider, UUID, Bool) throws -> PushCredentials) async -> PushError? {
         guard input.count <= 16_384,
               let request = try? JSONDecoder().decode(PushRequest.self, from: input),
               let provider = providers.first(where: { $0.id == request.provider }) else { return .unavailable }
@@ -68,16 +102,18 @@ public struct PushService: Sendable, NotificationChannel {
             switch request.command {
             case let .create(id, value):
                 _ = try provider.makeChannel(value)
-                try provider.credential(id).create(value)
+                try withKeychain { try provider.credential(id).create(value, interactive: true) }
             case let .remove(id):
-                try provider.credential(id).remove()
-            case let .test(value):
-                try await provider.makeChannel(value).send(.test)
+                try withKeychain { try provider.credential(id).remove(interactive: true) }
+            case let .authorize(id):
+                _ = try withKeychain { try load(provider, id, true) }
             case let .send(id, message):
-                let value = try provider.credential(id).load()
+                let value = try withKeychain { try load(provider, id, false) }
                 try await provider.makeChannel(value).send(message)
             }
             return nil
+        } catch RunnerCredential<PushCredentials>.Failure.authorization {
+            return .authorization
         } catch is RunnerCredential<PushCredentials>.Failure {
             return .keychain
         } catch let error as PushError {
