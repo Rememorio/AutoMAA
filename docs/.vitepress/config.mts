@@ -70,6 +70,7 @@ export default defineConfig({
         items: [
           { text: "执行流程与续跑", link: "/guide/workflow" },
           { text: "每周定时运行", link: "/guide/scheduling" },
+          { text: "手机远程访问", link: "/guide/remote-access" },
           { text: "更新应用与 MAA", link: "/guide/updates" },
         ],
       },
@@ -99,6 +100,7 @@ export default defineConfig({
         collapsed: true,
         items: [
           { text: "参与开发", link: "/development/" },
+          { text: "读取运行状态", link: "/development/remote-status" },
           { text: "文档站维护", link: "/development/docs" },
           { text: "项目关系与致谢", link: "/about/credits" },
         ],

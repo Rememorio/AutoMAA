@@ -71,14 +71,17 @@ public struct LaunchAgentManager: Sendable {
         try validate(runnerURL: runnerURL)
         try validate(plan)
         try directories.prepare()
+        try await install(propertyList(runnerURL: runnerURL, plan: plan), at: plistURL(planID: plan.id))
+    }
+
+    private func install(_ propertyList: [String: Any], at plistURL: URL) async throws {
         try FileManager.default.createDirectory(at: launchAgentsDirectory, withIntermediateDirectories: true)
-        let plistURL = plistURL(planID: plan.id)
-        var definition = propertyList(runnerURL: runnerURL, plan: plan)
+        var definition = propertyList
         func writeDefinition() throws {
             let data = try PropertyListSerialization.data(fromPropertyList: definition, format: .xml, options: 0)
             try data.write(to: plistURL, options: .atomic)
         }
-        try await service?.bootOut(label: label(planID: plan.id))
+        try await service?.bootOut(label: plistURL.deletingPathExtension().lastPathComponent)
         try writeDefinition()
         if let service {
             do {
@@ -93,24 +96,30 @@ public struct LaunchAgentManager: Sendable {
         }
     }
 
-    func propertyList(runnerURL: URL, plan: AutomationPlan) -> [String: Any] {
+    private func definition(label: String, arguments: [String]) -> [String: Any] {
         var definition: [String: Any] = [
-            "Label": label(planID: plan.id),
-            "ProgramArguments": [runnerURL.path, "--plan", plan.id.uuidString.lowercased()],
-            "StartCalendarInterval": plan.schedule.slots.map {
-                ["Weekday": $0.weekday.launchdValue, "Hour": $0.hour, "Minute": $0.minute]
-            },
-            "RunAtLoad": false,
+            "Label": label,
+            "ProgramArguments": arguments,
             "ProcessType": "Interactive",
-            "LimitLoadToSessionType": "Aqua",
-            "EnvironmentVariables": ["AUTOMAA_RUNNER_IDENTITY": runnerIdentity],
-            "StandardOutPath": directories.logs.appending(path: "launchd-\(plan.id.uuidString.lowercased()).out.log").path,
-            "StandardErrorPath": directories.logs.appending(path: "launchd-\(plan.id.uuidString.lowercased()).err.log").path,
+            "LimitLoadToSessionType": "Aqua"
         ]
         if let applicationBundleIdentifier, !applicationBundleIdentifier.isEmpty {
             definition["AssociatedBundleIdentifiers"] = [applicationBundleIdentifier]
         }
         return definition
+    }
+
+    func propertyList(runnerURL: URL, plan: AutomationPlan) -> [String: Any] {
+        let id = plan.id.uuidString.lowercased()
+        var job = definition(label: label(planID: plan.id), arguments: [runnerURL.path, "--plan", id])
+        job["StartCalendarInterval"] = plan.schedule.slots.map {
+            ["Weekday": $0.weekday.launchdValue, "Hour": $0.hour, "Minute": $0.minute]
+        }
+        job["RunAtLoad"] = false
+        job["EnvironmentVariables"] = ["AUTOMAA_RUNNER_IDENTITY": runnerIdentity]
+        job["StandardOutPath"] = directories.logs.appending(path: "launchd-\(id).out.log").path
+        job["StandardErrorPath"] = directories.logs.appending(path: "launchd-\(id).err.log").path
+        return job
     }
 
     public func uninstall(planID: UUID) async throws {
@@ -176,10 +185,14 @@ public struct LaunchAgentManager: Sendable {
     }
 
     public func isCurrent(runnerURL: URL, plan: AutomationPlan) -> Bool {
-        guard let data = try? Data(contentsOf: plistURL(planID: plan.id)),
+        isCurrent(propertyList(runnerURL: runnerURL, plan: plan), at: plistURL(planID: plan.id))
+    }
+
+    private func isCurrent(_ definition: [String: Any], at plistURL: URL) -> Bool {
+        guard let data = try? Data(contentsOf: plistURL),
               let installed = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
         else { return false }
-        return NSDictionary(dictionary: installed).isEqual(to: propertyList(runnerURL: runnerURL, plan: plan))
+        return NSDictionary(dictionary: installed).isEqual(to: definition)
     }
 
     private func validate(_ plans: [AutomationPlan]) throws {
@@ -222,6 +235,40 @@ public struct LaunchAgentManager: Sendable {
         try await service?.bootOut(label: plistURL.deletingPathExtension().lastPathComponent)
         if FileManager.default.fileExists(atPath: plistURL.path) {
             try FileManager.default.removeItem(at: plistURL)
+        }
+    }
+}
+
+extension LaunchAgentManager {
+    private var remoteAgent: URL { launchAgentsDirectory.appending(path: "com.rememorio.AutoMAA.remote.plist") }
+
+    public var hasRemoteAgent: Bool { FileManager.default.fileExists(atPath: remoteAgent.path) }
+
+    public func synchronizeRemote(runnerURL: URL, serviceID: UUID?) async throws {
+        let url = remoteAgent
+        let label = url.deletingPathExtension().lastPathComponent
+        var desired: [String: Any]?
+        if let serviceID {
+            try validate(runnerURL: runnerURL)
+            var job = definition(label: label, arguments: [runnerURL.path, "--remote-serve", serviceID.uuidString])
+            job["EnvironmentVariables"] = ["AUTOMAA_REMOTE_BUILD": runnerIdentity]
+            job["RunAtLoad"] = true
+            job["KeepAlive"] = ["SuccessfulExit": false]
+            job["ThrottleInterval"] = 30
+            if isCurrent(job, at: url), try await service?.isLoaded(label: label) ?? true { return }
+            desired = job
+        } else if !hasRemoteAgent {
+            return
+        }
+
+        // A remote process may own the workflow. Reserve its lock through bootout, including any await.
+        try directories.prepare()
+        let lock = try ProcessLock(url: directories.lock)
+        defer { withExtendedLifetime(lock) {} }
+        if let desired {
+            try await install(desired, at: url)
+        } else {
+            try await uninstall(plistURL: url)
         }
     }
 }

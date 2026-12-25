@@ -231,6 +231,11 @@ final class AppModel: ObservableObject {
     private let accountSanityStore: AccountSanityStore
     private var sanityReadNoticeID: UUID?
     private let launchAgentManager: LaunchAgentManager
+    private let managesSystemLaunchAgents: Bool
+    lazy var remoteAccess = RemoteAccessModel(
+        directories: directories, manager: launchAgentManager, runner: runnerExecutableURL,
+        systemIntegration: managesSystemLaunchAgents
+    )
     private let softwareUpdateService: any SoftwareUpdateServing
     private let softwareUpdateResultStore: SoftwareUpdateResultStore
     private let maaMaintenanceStore: MAAMaintenanceStore
@@ -296,6 +301,7 @@ final class AppModel: ObservableObject {
             ?? "local"
         currentApplicationVersion = applicationVersion
         currentApplicationBuild = applicationBuild
+        self.managesSystemLaunchAgents = managesSystemLaunchAgents
         launchAgentManager = LaunchAgentManager(
             directories: directories,
             launchAgentsDirectory: launchAgentsDirectory,
@@ -823,6 +829,7 @@ final class AppModel: ObservableObject {
     func prepareApplication() {
         guard !didPrepareApplication else { return }
         didPrepareApplication = true
+        remoteAccess.restore()
         reloadActivityHistory()
         synchronizeSchedules()
         refreshNotificationAuthorization()
@@ -2591,7 +2598,7 @@ final class AppModel: ObservableObject {
             planID: identity?.planID ?? latest?.planID,
             controlIdentity: identity,
             phase: isCancellingRun ? .closing : latest?.phase ?? .preparing,
-            message: isCancellingRun ? "正在安全停止并释放当前连接" : latest?.message ?? "定时任务正在启动",
+            message: isCancellingRun ? "正在安全停止并释放当前连接" : latest?.message ?? "后台任务正在启动",
             progress: latest?.progress ?? 0
         )
         if let previous, previous.runID != externalRunState?.runID {

@@ -18,11 +18,6 @@ extension PlanContinuation {
         return scope + (hasFight ? "跳过已完成的任务，作战只使用现有理智。" : "跳过已完成的任务。")
     }
 
-    var needsChoiceToContinue: Bool {
-        let uncertain = retryDecisionItems
-        return !uncertain.isEmpty && remainingCount == uncertain.count && !uncertain.contains(where: \.canRetrySafely)
-    }
-
     var supplementGuidance: String? {
         guard resumableRoundID != nil else { return nil }
         if !needsChoiceToContinue { return "点「继续上次」做完剩下的任务。" }

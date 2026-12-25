@@ -72,7 +72,7 @@ struct WorkflowPushTests {
         var report = WorkflowReport(succeededSteps: 8, totalSteps: 8)
         report.accounts = [
             .init(number: 1, client: .official, resolved: 4, total: 4, completed: tasks,
-                  battles: [.init(fight, sensitiveValues: [])], drops: ["源岩 × 8"],
+                  battles: [.init(fight, sensitiveValues: [])], drops: [.init(name: "源岩", quantity: 8)],
                   sanity: .init(current: 10, maximum: 135, observedAt: now.addingTimeInterval(-360))),
             .init(number: 3, client: .yoStarJP, resolved: 4, total: 4, completed: tasks,
                   battles: [.init(.init(status: .unnecessary, reason: .insufficientSanity), sensitiveValues: [])],
@@ -111,7 +111,7 @@ struct WorkflowPushTests {
         var report = WorkflowReport(succeededSteps: 60, failedSteps: 1, totalSteps: 61)
         report.accounts = (1...60).map {
             .init(number: $0, client: .official, resolved: 1, total: 1, completed: [.award],
-                  drops: Array(repeating: String(repeating: "素材", count: 12) + " × 999999", count: 3))
+                  drops: Array(repeating: .init(name: String(repeating: "素材", count: 12), quantity: 999999), count: 3))
         }
         report.accounts.append(.init(number: 61, client: .yoStarJP, total: 1, failures: [.infrast], attention: .connection))
         let message = try compose(report)

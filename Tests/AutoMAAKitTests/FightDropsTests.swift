@@ -19,8 +19,8 @@ struct FightDropsTests {
         drops.merge(second.drops)
         let names = ["30011": "源岩", "30012": "固源岩", "4001": "龙门币", "4003": "合成玉"]
         #expect(first.times == 4)
-        #expect(drops.highlights(in: names, sensitiveValues: []) == ["合成玉 × 100", "源岩 × 4", "固源岩 × 1"])
-        #expect(first.drops.highlights(in: names, sensitiveValues: []) == ["源岩 × 3", "固源岩 × 1", "龙门币 × 720"])
+        #expect(drops.highlights(in: names, sensitiveValues: []).map(\.summary) == ["合成玉 × 100", "源岩 × 4", "固源岩 × 1"])
+        #expect(first.drops.highlights(in: names, sensitiveValues: []).map(\.summary) == ["源岩 × 3", "固源岩 × 1", "龙门币 × 720"])
     }
 
     @Test("Unrelated events, malformed rows and cumulative stats never supply drops")
@@ -47,7 +47,7 @@ struct FightDropsTests {
         other.add("30011", quantity: 999_999)
         drops.merge(other)
         let names = ["30011": "源岩", "event_token": "活动代币"]
-        #expect(drops.highlights(in: names, sensitiveValues: []) == ["源岩 × 2", "活动代币 × 120"])
+        #expect(drops.highlights(in: names, sensitiveValues: []).map(\.summary) == ["源岩 × 2", "活动代币 × 120"])
     }
 
     @Test("Unsafe, private and unknown materials are omitted and equal amounts sort by ID")
@@ -56,7 +56,7 @@ struct FightDropsTests {
         observation.consume(callback((1...8).map { #"{"itemId":"\#($0)","quantity":1}"# }.joined(separator: ",")))
         let names = ["1": "private", "2": "x@y.com", "3": "<at id=all>", "4": "123456789", "5": "酮\n凝集",
                      "7": "RMA70-12", "6": "技巧概要·卷1"]
-        #expect(observation.drops.highlights(in: names, sensitiveValues: ["PRIVATE"]) == ["技巧概要·卷1 × 1", "RMA70-12 × 1"])
+        #expect(observation.drops.highlights(in: names, sensitiveValues: ["PRIVATE"]).map(\.summary) == ["技巧概要·卷1 × 1", "RMA70-12 × 1"])
     }
 
     @Test("Missing, corrupt and oversized item indexes leave the report usable")

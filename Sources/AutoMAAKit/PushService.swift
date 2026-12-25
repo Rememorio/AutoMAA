@@ -1,7 +1,5 @@
 import Foundation
 import KeychainInteraction
-import LocalAuthentication
-import Security
 
 /// The bundled Runner is the sole Keychain client, even for a run started in the GUI.
 /// Draft credentials travel via stdin. The reply only contains a fixed status code.
@@ -91,7 +89,7 @@ public struct PushService: Sendable, NotificationChannel {
     public static func handle(input: Data) async -> PushError? {
         await handle(input: input, providers: PushProvider.all) { provider, id, interactive in
             if !interactive && !AutoMAADisableKeychainInteraction() { throw PushError.keychain }
-            return try PushKeychain(provider: provider, id: id).load(interactive: interactive)
+            return try provider.credential(id).load(interactive: interactive)
         }
     }
 
@@ -104,9 +102,9 @@ public struct PushService: Sendable, NotificationChannel {
             switch request.command {
             case let .create(id, value):
                 _ = try provider.makeChannel(value)
-                try withKeychain { try PushKeychain(provider: provider, id: id).create(value) }
+                try withKeychain { try provider.credential(id).create(value, interactive: true) }
             case let .remove(id):
-                try withKeychain { try PushKeychain(provider: provider, id: id).remove() }
+                try withKeychain { try provider.credential(id).remove(interactive: true) }
             case let .authorize(id):
                 _ = try withKeychain { try load(provider, id, true) }
             case let .send(id, message):
@@ -114,53 +112,19 @@ public struct PushService: Sendable, NotificationChannel {
                 try await provider.makeChannel(value).send(message)
             }
             return nil
+        } catch RunnerCredential<PushCredentials>.Failure.authorization {
+            return .authorization
+        } catch is RunnerCredential<PushCredentials>.Failure {
+            return .keychain
         } catch let error as PushError {
             return error
         } catch { return .unavailable }
     }
 }
 
-private struct PushKeychain {
-    let provider: PushProvider
-    let id: UUID
-
-    private var query: [String: Any] {
-        [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "com.rememorio.AutoMAA.Push.\(provider.id)",
-            kSecAttrAccount as String: id.uuidString
-        ]
-    }
-
-    func create(_ value: PushCredentials) throws {
-        var item = query
-        item[kSecAttrLabel as String] = "AutoMAA · \(provider.name)"
-        item[kSecValueData as String] = try JSONEncoder().encode(value)
-        guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw PushError.keychain }
-    }
-
-    func load(interactive: Bool) throws -> PushCredentials {
-        var item = query
-        if !interactive {
-            let context = LAContext()
-            context.interactionNotAllowed = true
-            item[kSecUseAuthenticationContext as String] = context
-        }
-        item[kSecReturnData as String] = true
-        item[kSecMatchLimit as String] = kSecMatchLimitOne
-        var data: CFTypeRef?
-        let status = SecItemCopyMatching(item as CFDictionary, &data)
-        if status == errSecInteractionNotAllowed { throw PushError.authorization }
-        guard status == errSecSuccess,
-              let bytes = data as? Data,
-              let credentials = try? JSONDecoder().decode(PushCredentials.self, from: bytes)
-        else { throw PushError.keychain }
-        return credentials
-    }
-
-    func remove() throws {
-        let status = SecItemDelete(query as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw PushError.keychain }
+private extension PushProvider {
+    func credential(_ id: UUID) -> RunnerCredential<PushCredentials> {
+        RunnerCredential(service: "com.rememorio.AutoMAA.Push.\(self.id)", label: "AutoMAA · \(name)", id: id)
     }
 }
 

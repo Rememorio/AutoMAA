@@ -271,7 +271,7 @@ struct ActivityHistoryRefreshTests {
         #expect(model.activeRunID == nil)
         #expect(model.activePlanID == nil)
         #expect(model.activePhase == .preparing)
-        #expect(model.activeStatusMessage == "定时任务正在启动")
+        #expect(model.activeStatusMessage == "后台任务正在启动")
         #expect(model.activeProgress == 0)
         withExtendedLifetime(lock) {}
     }

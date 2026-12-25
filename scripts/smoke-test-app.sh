@@ -68,4 +68,14 @@ fi
 wait "$APP_PID" || true
 APP_PID=""
 
+# Read the same saved status after the GUI exits, without registering a background job.
+for asset in index.html app.css app.js manifest.webmanifest sw.js icon.png icon-192.png overview.png; do
+    /bin/test -s "$APP_PATH/Contents/Resources/RemoteWeb/$asset"
+done
+RUNNER="$APP_PATH/Contents/MacOS/AutoMAARunner"
+CFFIXED_USER_HOME="$QA_HOME" "$RUNNER" --status --data-directory "$QA_DATA" > "$QA_HOME/status.json"
+[[ "$(/usr/bin/plutil -extract schemaVersion raw "$QA_HOME/status.json")" == 1 ]]
+/bin/test ! -e "$QA_DATA/Remote"
+/bin/test ! -e "$QA_DATA/LaunchAgents/com.rememorio.AutoMAA.remote.plist"
+
 print "AutoMAA isolated app smoke test passed"

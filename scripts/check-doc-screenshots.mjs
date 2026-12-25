@@ -16,9 +16,12 @@ const expectedFiles = [
   "task-results-dark.webp",
   "run-log-light.webp",
   "run-log-dark.webp",
+  "remote-light.webp",
+  "remote-dark.webp",
+  "remote-report-light.webp",
+  "remote-report-dark.webp",
 ];
-const expectedWidth = 2360;
-const expectedHeight = 1560;
+
 
 function readChunkNamesAndCanvas(data, fileName) {
   if (data.length < 30 || data.toString("ascii", 0, 4) !== "RIFF" || data.toString("ascii", 8, 12) !== "WEBP") {
@@ -59,6 +62,8 @@ function readChunkNamesAndCanvas(data, fileName) {
 
 const failures = [];
 for (const fileName of expectedFiles) {
+  const mobile = fileName.startsWith("remote-");
+  const [expectedWidth, expectedHeight] = mobile ? [780, 1688] : [2360, 1560];
   try {
     const data = await readFile(new URL(fileName, screenshotDirectory));
     const { chunks, canvas, hasAlpha } = readChunkNamesAndCanvas(data, fileName);
@@ -68,7 +73,7 @@ for (const fileName of expectedFiles) {
     if (canvas?.width !== expectedWidth || canvas?.height !== expectedHeight) {
       failures.push(`${fileName}: 应为 ${expectedWidth} × ${expectedHeight}，实际为 ${canvas?.width ?? "未知"} × ${canvas?.height ?? "未知"}`);
     }
-    if (!hasAlpha) {
+    if (!mobile && !hasAlpha) {
       failures.push(`${fileName}: 必须保留透明窗口圆角`);
     }
   } catch (error) {
@@ -80,5 +85,5 @@ if (failures.length > 0) {
   console.error(failures.join("\n"));
   process.exitCode = 1;
 } else {
-  console.log(`Verified ${expectedFiles.length} lossless Retina screenshots (${expectedWidth} × ${expectedHeight}, alpha).`);
+  console.log(`Verified ${expectedFiles.length} lossless Retina screenshots (macOS and mobile).`);
 }

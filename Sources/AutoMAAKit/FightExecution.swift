@@ -659,6 +659,11 @@ public struct PlanContinuation: Equatable, Sendable {
     public var retryDecisionItems: [FightRecoveryItem] {
         fightRecoveryItems.filter { $0.belongsToCurrentDay && $0.requiresRetryDecision }
     }
+    public var needsChoiceToContinue: Bool {
+        let uncertain = retryDecisionItems
+        return !uncertain.isEmpty && remainingCount == uncertain.count && !uncertain.contains(where: \.canRetrySafely)
+    }
+
     public var hasPendingWork: Bool { resumableRoundID != nil || !fightRecoveryItems.isEmpty }
 
     public init(configuration: AppConfiguration, planID: UUID, state: ExecutionState, history: [LogEntry],

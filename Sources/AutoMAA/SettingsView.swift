@@ -21,6 +21,8 @@ struct SettingsView: View {
                 case .general:
                     notificationSection
                     Divider()
+                    RemoteAccessRow(access: model.remoteAccess)
+                    Divider()
                     applicationUpdatePreferences
                     Divider()
                     dataAndPrivacy
@@ -398,7 +400,7 @@ struct SettingsView: View {
                         .textSelection(.enabled)
                 }
                 ActionTextButton(title: "打开日志目录", symbol: "doc.text.magnifyingglass") { NSWorkspace.shared.open(model.directories.logs) }
-                Text("配置、断点和运行记录保存在本机。AutoMAA 不保存游戏密码或验证码。联网用于检查更新、读取说明和发送已开启的消息推送。")
+                Text("配置、断点和运行记录保存在本机。AutoMAA 不保存游戏密码或验证码。联网用于检查更新、读取说明，以及按需推送消息和提供远程访问。")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
