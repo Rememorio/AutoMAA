@@ -671,6 +671,12 @@ public struct AppConfiguration: Codable, Equatable, Sendable {
     public static var defaults: AppConfiguration {
         AppConfiguration(clients: [])
     }
+
+    func targets(of plan: AutomationPlan) -> [(client: ClientConfiguration, account: AccountConfiguration)] {
+        clients.filter(\.enabled).flatMap { client in
+            client.accounts.filter(plan.includes).map { (client, $0) }
+        }
+    }
 }
 
 public enum LogLevel: String, Codable, Sendable {

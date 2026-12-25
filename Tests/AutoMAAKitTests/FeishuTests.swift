@@ -42,7 +42,7 @@ struct FeishuTests {
                 #expect(payload["timestamp"] as? String == "1599360473")
                 #expect(payload["sign"] as? String == "HIcEaU1WCovPqjRiRKRolPDXnB9tveoDAg/OMhGINHc=")
             }
-            let large = PushMessage(tone: .success, title: "", lines: [String(repeating: "测", count: 9_000)], footer: "")
+            let large = PushMessage(tone: .success, title: "", body: .text(String(repeating: "测", count: 9_000)), footer: "")
             #expect(throws: PushError.rejected) { try channel.request(for: large, at: date) }
         }
     }

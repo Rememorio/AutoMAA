@@ -49,9 +49,7 @@ struct FeishuChannel: NotificationChannel {
         case .warning: "orange"
         case .failure: "red"
         }
-        var elements: [[String: Any]] = message.lines.map {
-            ["tag": "div", "text": ["tag": "plain_text", "content": $0]]
-        }
+        var elements = Self.elements(for: message.body)
         elements.append(["tag": "hr"])
         elements.append(["tag": "note", "elements": [["tag": "plain_text", "content": message.footer]]])
         let card: [String: Any] = [
@@ -69,6 +67,61 @@ struct FeishuChannel: NotificationChannel {
         guard data.count <= 20_000 else { throw PushError.rejected }
         request.httpBody = data
         return request
+    }
+
+    private static func elements(for body: PushMessage.Body) -> [[String: Any]] {
+        switch body {
+        case let .text(text):
+            return [["tag": "div", "text": ["tag": "plain_text", "content": text]]]
+        case let .report(report):
+            var elements: [[String: Any]] = []
+            var summary = report.details.map(literal)
+            if !report.overview.isEmpty { summary.insert("**\(literal(report.overview))**", at: 0) }
+            if !summary.isEmpty {
+                elements.append(["tag": "markdown", "content": summary.joined(separator: "\n")])
+            }
+            for (index, account) in report.accounts.enumerated() {
+                if !elements.isEmpty && (index == 0 || report.accounts.count <= 10) {
+                    elements.append(["tag": "hr"])
+                }
+                elements.append(["tag": "markdown", "content": markdown(account, at: report.finishedAt)])
+            }
+            if report.omitted > 0 {
+                elements.append(["tag": "markdown", "content": "另有 \(report.omitted) 个账号，详见运行记录。"])
+            }
+            return elements
+        }
+    }
+
+    private static func markdown(_ account: RunReport.Account, at date: Date) -> String {
+        var lines = ["**\(literal(account.server))**"]
+        let battles = account.battles.map(literal).joined(separator: " · ")
+        if !account.alerts.isEmpty {
+            lines[0] += "　\(account.resolved)/\(account.total) 已处理"
+            lines.append("<font color='red'>\(account.alerts.map(literal).joined(separator: " · "))</font>")
+            if !battles.isEmpty { lines.append(battles) }
+        } else if !battles.isEmpty {
+            lines[0] += "　" + battles
+        }
+        if !account.drops.isEmpty {
+            lines.append(account.drops.map { literal($0.summary) }.joined(separator: "　"))
+        }
+        if let sanity = account.sanity {
+            let calendar = Calendar.current
+            let day = calendar.isDate(sanity.fullAt, inSameDayAs: date) ? "" : "明天 "
+            let time = PlanScheduleFormatter.time(hour: calendar.component(.hour, from: sanity.fullAt),
+                                                  minute: calendar.component(.minute, from: sanity.fullAt))
+            let full = sanity.fullAt <= date ? "已满" : "\(day)\(time) 回满"
+            lines.append("⚡ **\(sanity.current) / \(sanity.maximum)**　\(full)")
+        }
+        if !account.tasks.isEmpty { lines.append("已完成 · " + account.tasks.map(literal).joined(separator: "、")) }
+        if lines.count == 1 && account.battles.isEmpty { lines[0] += " · 完成" }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func literal(_ text: String) -> String {
+        text.replacing("<", with: "＜").replacing(">", with: "＞")
+            .replacing(/[\\\x60*_~\[\]]/) { "\\" + $0.0 }
     }
 
     func send(_ message: PushMessage) async throws {

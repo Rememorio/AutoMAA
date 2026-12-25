@@ -344,7 +344,7 @@ public final class WorkflowRunner {
         }
         currentPlanID = plan.id
         // Keep the plan's numbering when retrying a single account or resuming across server resets.
-        let accountIDs = configuration.clients.filter(\.enabled).flatMap { $0.accounts.filter(plan.includes).map(\.id) }
+        let accountIDs = configuration.targets(of: plan).map(\.account.id)
         let accountNumbers = Dictionary(zip(accountIDs, 1...), uniquingKeysWith: { first, _ in first })
         defer {
             currentPlanID = nil

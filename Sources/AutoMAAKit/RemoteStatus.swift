@@ -146,14 +146,6 @@ public struct RemoteStatus: Codable, Sendable {
     }
 }
 
-private extension AppConfiguration {
-    func targets(of plan: AutomationPlan) -> [(client: ClientConfiguration, account: AccountConfiguration)] {
-        clients.filter(\.enabled).flatMap { client in
-            client.accounts.filter(plan.includes).map { (client, $0) }
-        }
-    }
-}
-
 private extension ActivitySession {
     var recordedEnd: LogEntry? {
         // A notification failure can append a .completed warning with no run summary.

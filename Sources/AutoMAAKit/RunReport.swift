@@ -2,13 +2,13 @@ import Foundation
 
 /// The same bounded, non-identifying account facts drive both delivery and paired history.
 struct RunReport: Encodable, Sendable {
-    struct Sanity: Encodable, Sendable {
+    struct Sanity: Codable, Equatable, Sendable {
         let current: Int
         let maximum: Int
         let fullAt: Date
     }
 
-    struct Account: Encodable, Sendable {
+    struct Account: Codable, Equatable, Sendable {
         let number: Int
         let server: String
         let resolved: Int
@@ -24,7 +24,8 @@ struct RunReport: Encodable, Sendable {
     let commonTasks: [String]
     let accounts: [Account]
 
-    init(_ input: [RunDigest.Account], at date: Date, sensitiveValues: [String] = []) {
+    init(_ input: [RunDigest.Account], at date: Date, sensitiveValues: [String] = [],
+         notificationLabels: [Int: String]? = nil) {
         let pending = input.filter(\.needsReview)
         let active = input.filter { !$0.needsReview && (!$0.battles.isEmpty || !$0.completed.isEmpty) }
         carried = input.count - active.count - pending.count
@@ -37,9 +38,11 @@ struct RunReport: Encodable, Sendable {
             let sanity = row.sanity.flatMap { reading in
                 reading.estimate(at: date).map { Sanity(current: $0.current, maximum: reading.maximum, fullAt: $0.fullAt) }
             }
-            return Account(number: row.number, server: row.client.title, resolved: row.resolved, total: row.total,
+            let server = notificationLabels?[row.number] ?? row.client.title
+            let compact = notificationLabels != nil && !row.unconfirmed && !row.failures.contains(.fight)
+            return Account(number: row.number, server: server, resolved: row.resolved, total: row.total,
                            alerts: row.alerts, tasks: row.completed.filter { !common.contains($0) }.map(\.title),
-                           battles: row.battles.map { $0.summary(sensitiveValues: sensitiveValues) },
+                           battles: row.battles.map { $0.summary(sensitiveValues: sensitiveValues, compact: compact) },
                            drops: row.drops.prefix(3).filter { $0.isValid(sensitiveValues: sensitiveValues) }, sanity: sanity)
         }
     }
@@ -71,11 +74,12 @@ extension RunDigest.Account {
 }
 
 private extension RunDigest.Battle {
-    func summary(sensitiveValues: [String]) -> String {
+    func summary(sensitiveValues: [String], compact: Bool) -> String {
         let stage = stage == "剿灭" ? "剿灭" : Self.stageCode(stage, count: count, sensitiveValues: sensitiveValues)
         if count > 0 {
             let result = lowerBound ? "\(stage) 至少 \(count) 次" : "\(stage) × \(count)"
             guard let reason, reason != .timesLimit else { return result }
+            if compact && !lowerBound && reason == .insufficientSanity { return result }
             return result + "（" + (reason == .weeklyLimit ? "本周奖励已满" : reason.recordedTitle) + "）"
         }
         return stage + " · " + (reason?.recordedTitle ?? "未确认结算")
