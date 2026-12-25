@@ -46,6 +46,8 @@
 | `needsReview` | 剩余作战都需要人工判断才能继续。请在 Mac 上核对结果 |
 | `sanity` | 最近 24 小时内仍可靠的理智读数。每项含方案内账号序号 `accountNumber`、实测值 `current`、上限 `maximum` 和采集时间 `observedAt`。`estimatedCurrent` 是截至 `generatedAt` 的自然恢复估算，`fullAt` 是预计回满时间 |
 
+`sanity[].accountNumber` 按方案内当前启用的账号顺序从 1 编号。缺少可靠读数的账号仍占用序号，因此返回的序号可能不连续。启停或重排账号后，序号可能变化，请勿用它关联旧战报或跨轮次追踪同一账号。
+
 ## 当前与历史运行
 
 | 字段 | 含义 |
@@ -56,10 +58,13 @@
 | `phase`、`progress` | Runner 阶段和 0 到 1 的进度。判断运行结果请使用 `outcome` |
 | `accountNumber?`、`accountCount?`、`task?` | 当前方案内从 1 开始的账号序号、账号总数和当前任务类型名称 |
 | `completedSteps`、`totalSteps?`、`unexecutedSteps?` | 已完成步数、总步数和未执行步数。运行中总数按当前配置估算，历史以运行汇总为准 |
+| `failedSteps?`、`unconfirmedSteps?` | 运行结束时失败的步骤数和作战结果未确认的步骤数。仅在 `history[]` 有运行汇总时提供，计数为 0 时也会返回 |
 | `stepSummary?`、`hasReport` | 结束时的步骤汇总文案，以及是否可以用本次运行的 `id` 读取战报。当前运行和缺少账号详情的旧记录没有战报 |
 | `needsAttention`、`reason?` | 是否需要查看，以及可用的简要原因。原因来自预定义文案 |
 | `stale` | 当前运行尚无进度记录、时间异常或超过 5 分钟未更新。历史中表示缺少结束记录 |
 | `stopping` | 当前运行已收到停止请求。清理期间请等待刷新，历史中恒为 `false` |
+
+当 `unconfirmedSteps > 0` 时，可以提醒用户核对作战结果。续跑结束时，这个数可能包含本轮此前仍未确认的步骤。字段缺失表示计数未知。无需执行或已人工处理的步骤也不计入 `completedSteps`，因此不能用总步数减去已完成步数推算失败数。
 
 `phase` 的取值为 `idle`、`preparing`、`updating`、`launching`、`switchingAccount`、`runningTask`、`closing`、`attention`、`cancelled`、`completed`、`failed`。尚无记录时阶段显示为 `preparing`，进度和已完成步数暂记为 0，`stale` 为 `true`。长时间作战可能没有新进度。单凭 `stale` 不能推断运行已结束。
 

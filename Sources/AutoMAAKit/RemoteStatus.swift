@@ -44,6 +44,8 @@ public struct RemoteStatus: Codable, Sendable {
         public let task: String?
         public let completedSteps: Int
         public let totalSteps: Int?
+        public let failedSteps: Int?
+        public let unconfirmedSteps: Int?
         public let unexecutedSteps: Int?
         public let stepSummary: String?
         public let needsAttention: Bool
@@ -115,7 +117,8 @@ public struct RemoteStatus: Codable, Sendable {
                        startedAt: start, updatedAt: updated, outcome: .running, phase: last?.phase ?? .preparing,
                        progress: min(1, max(0, last?.progress ?? 0)), accountNumber: index.map { $0 + 1 },
                        accountCount: accounts?.count, task: last?.task?.title, completedSteps: session?.completedTaskCount ?? 0,
-                       totalSteps: plan.map { $0.enabledTasks.count * (accounts?.count ?? 0) }, unexecutedSteps: nil,
+                       totalSteps: plan.map { $0.enabledTasks.count * (accounts?.count ?? 0) },
+                       failedSteps: nil, unconfirmedSteps: nil, unexecutedSteps: nil,
                        stepSummary: nil, needsAttention: last?.phase == .attention, reason: nil,
                        stale: last == nil || updated > now || now.timeIntervalSince(updated) > 300,
                        stopping: control.isStopRequested(for: identity), hasReport: false)
@@ -189,7 +192,9 @@ private extension RemoteStatus.Run {
                   updatedAt: last?.timestamp ?? session.endedAt, outcome: outcome, phase: last?.phase ?? .idle,
                   progress: min(1, max(0, last?.progress ?? 0)), accountNumber: nil, accountCount: nil, task: nil,
                   completedSteps: session.completedTaskCount, totalSteps: summary?.totalSteps,
-                  unexecutedSteps: summary?.unexecutedSteps, stepSummary: summary?.completionDescription, needsAttention: reason != nil,
+                  failedSteps: summary?.failedSteps, unconfirmedSteps: summary?.unconfirmedSteps,
+                  unexecutedSteps: summary?.unexecutedSteps, stepSummary: summary?.completionDescription,
+                  needsAttention: reason != nil,
                   reason: reason, stale: outcome == .interrupted, stopping: false,
                   hasReport: end?.runAccounts?.isEmpty == false)
     }

@@ -58,12 +58,16 @@ struct RemoteStatusTests {
             #expect(response.busy && response.history.isEmpty)
             let active = try #require(response.active)
             #expect(active.id == identity.runID && active.outcome == .running && !active.stale)
+            #expect(active.failedSteps == nil && active.unconfirmedSteps == nil)
             #expect(active.accountNumber == 2 && active.accountCount == 2)
             #expect(active.task == TaskKind.fight.title && active.progress == 0.4)
             let summary = try #require(response.plans.first)
             #expect(summary.id == plan.id && summary.number == 1)
             #expect(summary.accountCount == 2 && summary.sanity.count == 1)
             #expect(summary.sanity.first?.accountNumber == 2 && summary.sanity.first?.current == 80)
+            config.clients[1].accounts[1].enabled = false
+            let updated = try RemoteStatus.read(in: directories, configuration: config, now: now)
+            #expect(updated.plans[0].sanity.map(\.accountNumber) == [1])
             let recovered = try RemoteStatus.read(in: directories, now: now.addingTimeInterval(720)).plans[0].sanity[0]
             #expect(recovered.current == 80 && recovered.estimatedCurrent == 82)
             #expect(recovered.fullAt == now.addingTimeInterval(45 * 360))
@@ -132,6 +136,29 @@ struct RemoteStatusTests {
             #expect(failure.reason == WorkflowStartBlocker.screenCapturePermission.title)
             #expect(failure.updatedAt == now && failure.needsAttention)
             #expect(!String(decoding: try status.json(), as: UTF8.self).contains("private"))
+        }
+    }
+
+    @Test("history distinguishes failed, unconfirmed and unnecessary steps and omits missing counts", arguments: [
+        WorkflowRunSummary(completedSteps: 0, failedSteps: 1, unexecutedSteps: 0, totalSteps: 1),
+        .init(completedSteps: 0, failedSteps: 0, unexecutedSteps: 0, totalSteps: 1, unconfirmedSteps: 1),
+        .init(completedSteps: 0, failedSteps: 0, unexecutedSteps: 0, totalSteps: 1, unnecessarySteps: 1),
+        nil
+    ])
+    func historyStepCounts(_ summary: WorkflowRunSummary?) throws {
+        try fixture { directories, _ in
+            try HistoryStore(directories: directories).append(.init(timestamp: now, level: .success, message: "done",
+                runID: UUID(), phase: .completed, planID: plan.id, runSummary: summary))
+            let data = try RemoteStatus.read(in: directories).json()
+            let status = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let run = try #require((status["history"] as? [[String: Any]])?.first)
+            if let summary {
+                #expect(run["failedSteps"] as? Int == summary.failedSteps)
+                #expect(run["unconfirmedSteps"] as? Int == summary.unconfirmedSteps)
+            } else {
+                #expect(run["failedSteps"] == nil)
+                #expect(run["unconfirmedSteps"] == nil)
+            }
         }
     }
 
