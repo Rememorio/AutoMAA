@@ -36,7 +36,7 @@
 | `fight-stage-memory.json` | 各账号的常规关卡与恢复状态 |
 | `account-sanity.json` | 最近识别的理智、上限、时间和能否继续估算 |
 | `weekly-annihilation.json` | 每个客户端、账号和服务器的游戏周剿灭进度，跨方案共享 |
-| `history.json` | 运行结果、所属轮次和 MAA 更新详情，包括之前各轮未确认的作战 |
+| `history.json` | 运行结果、按账号汇总的战报、所属轮次和 MAA 更新详情，包括之前各轮未确认的作战 |
 | `Logs/` | 最近 30 次运行的 maa-cli 诊断输出，以及 Runner 与定时运行日志 |
 | `push-feishu.json` | 最近一次飞书运行推送的凭据标识、时间和投递结果，不含消息正文 |
 | `Remote/` | [远程访问](../guide/remote-access)的地址、端口、钥匙串条目标识、配对码摘要、设备名称、权限、到期时间、令牌摘要与服务锁。独立于配置协议 |

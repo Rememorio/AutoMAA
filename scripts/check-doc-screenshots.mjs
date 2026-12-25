@@ -18,6 +18,8 @@ const expectedFiles = [
   "run-log-dark.webp",
   "remote-light.webp",
   "remote-dark.webp",
+  "remote-report-light.webp",
+  "remote-report-dark.webp",
 ];
 
 

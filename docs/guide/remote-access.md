@@ -93,7 +93,17 @@ automaa.home.arpa {
 
 ## 查看与控制
 
-“总览”显示当前进度、下次计划和最近结果。“方案”列出已保存的任务顺序和账号数量。“记录”列出最近 20 次方案运行的摘要。方案和账号按序号显示，具体名称、原始日志和截图留在 Mac 上。理智只显示最近 24 小时内仍可靠的实测值，请留意读取时间。
+“总览”显示当前进度、下次计划和最近结果。“方案”列出已保存的任务顺序和账号数量。“记录”列出最近 20 次方案运行的摘要。方案和账号按序号显示，具体名称、原始日志和截图留在 Mac 上。
+
+在“总览 → 最近运行”或“记录”里轻点**战报**，可按账号查看服务器、任务结果、关卡、结算次数和最多三种已识别的主要掉落。需要处理的账号排在最前面。多个账号共同完成的任务只列一次。只读设备也可以查看，无需开启飞书推送。旧记录或没有账号详情的运行只显示摘要。
+
+**理智有两个时间点。** “总览”和“方案”根据最近 24 小时内仍可靠的实测值，按每 6 分钟恢复 1 点估算当前理智和回满时间。战报只使用该次运行采集到的读数，显示运行结束时的估算。手动消耗或补充理智后，请以游戏内数值为准。
+
+<figure class="guide-screenshot">
+  <img class="theme-shot theme-shot-light" src="../assets/screenshots/remote-report-light.webp" width="780" height="1688" style="max-width: 320px; margin: auto" loading="lazy" alt="展开的战报将基建失败的账号 2 排在首位，下方列出各账号的关卡、掉落和预计理智" />
+  <img class="theme-shot theme-shot-dark" src="../assets/screenshots/remote-report-dark.webp" width="780" height="1688" style="max-width: 320px; margin: auto" loading="lazy" alt="展开的战报将基建失败的账号 2 排在首位，下方列出各账号的关卡、掉落和预计理智" />
+  <figcaption>开发版战报示例。三个账号都完成了公开招募和领取奖励，账号 2 的基建需要检查。</figcaption>
+</figure>
 
 | 操作 | 确认后会发生什么 |
 | --- | --- |

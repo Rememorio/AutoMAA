@@ -44,7 +44,7 @@
 | `resumeRoundID?` | 可以继续的本轮 UUID。继续时须原样传入，并跳过已完成项 |
 | `restartRoundID?` | 仍有未完任务、可另开一轮时需要确认的原轮次 UUID |
 | `needsReview` | 剩余作战都需要人工判断才能继续。请在 Mac 上核对结果 |
-| `sanity` | 最近 24 小时内仍可靠的理智读数，每项含方案内账号序号 `accountNumber`、读数 `current`、上限 `maximum` 和采集时间 `observedAt`。读数不含自然恢复估算 |
+| `sanity` | 最近 24 小时内仍可靠的理智读数。每项含方案内账号序号 `accountNumber`、实测值 `current`、上限 `maximum` 和采集时间 `observedAt`。`estimatedCurrent` 是截至 `generatedAt` 的自然恢复估算，`fullAt` 是预计回满时间 |
 
 ## 当前与历史运行
 
@@ -56,6 +56,7 @@
 | `phase`、`progress` | Runner 阶段和 0 到 1 的进度。判断运行结果请使用 `outcome` |
 | `accountNumber?`、`accountCount?`、`task?` | 当前方案内从 1 开始的账号序号、账号总数和当前任务类型名称 |
 | `completedSteps`、`totalSteps?`、`unexecutedSteps?` | 已完成步数、总步数和未执行步数。运行中总数按当前配置估算，历史以运行汇总为准 |
+| `stepSummary?`、`hasReport` | 结束时的步骤汇总文案，以及是否可以用本次运行的 `id` 读取战报。当前运行和缺少账号详情的旧记录没有战报 |
 | `needsAttention`、`reason?` | 是否需要查看，以及可用的简要原因。原因来自预定义文案 |
 | `stale` | 当前运行尚无进度记录、时间异常或超过 5 分钟未更新。历史中表示缺少结束记录 |
 | `stopping` | 当前运行已收到停止请求。清理期间请等待刷新，历史中恒为 `false` |
@@ -70,6 +71,7 @@
 | --- | --- |
 | `POST /api/v1/pair` | 提交 `code` 和设备名 `name`，权限由 Mac 生成配对码时决定。HTTPS 设置仅限当前主机的 `Secure`、`HttpOnly`、`SameSite=Strict` Cookie。本机试用返回 `token`，当前标签页通过 `Authorization: Bearer` 携带 |
 | `GET /api/v1/status` | 返回 `status`（上面的 JSON 对象）、`device`（`name`、`canControl`）和短期有效的 `revision` |
+| `GET /api/v1/reports/{id}` | 按运行 UUID 读取一份战报。已配对的只读设备也可访问。运行不在最近 20 条历史中或没有战报时返回 `404` |
 | `POST /api/v1/command` | 需要控制权限。传入 `action`、`planID`、最近看到的 `revision` 和本次操作唯一的 `requestID`，标识均为 UUID |
 | `POST /api/v1/logout` | 传入空对象，撤销当前设备授权 |
 
@@ -77,6 +79,18 @@
 
 `202` 表示请求已受理，结果以随后获取的状态为准。`401` 需重新配对，`403` 表示来源、配对码或权限不符合要求，`409` 表示状态变化或重复提交，`429` 表示达到配对限制，`503` 表示当前无法读取数据或执行操作。控制请求遇到超时、断网或状态冲突时，先刷新并让用户确认，勿自动重试。
 
+### 战报字段
+
+仅在用户展开战报时请求详情。`carried` 是此前已处理且本次没有新结果的账号数，`commonTasks` 是下列账号在本次共同完成的任务。`accounts` 优先列出需要处理的账号，每项包含以下字段。
+
+| 字段 | 含义 |
+| --- | --- |
+| `number`、`server` | 运行时的方案内账号序号和服务器名称 |
+| `resolved`、`total` | 已处理步数和总步数。已处理包括无需执行和已人工处理的步骤 |
+| `alerts`、`tasks`、`battles` | 待处理提示、除共同任务外已完成的任务、作战结算摘要，均为字符串数组 |
+| `drops` | 最多三项已识别的主要掉落，每项包含名称 `name` 和数量 `quantity` |
+| `sanity?` | 根据本次可靠读数估算的结束时理智 `current`、上限 `maximum` 和预计回满时间 `fullAt`，不会随查询时间变化 |
+
 ## 隐私边界
 
-输出使用方案、运行和轮次 UUID，账号仅显示方案内序号。自定义名称、账号选择片段、客户端和账号 UUID、路径、凭据、原始日志、截图及作战掉落均不在输出中。运行时间、定时安排和理智仍属于个人信息，请只向可信设备提供状态。
+状态与战报使用方案、运行和轮次 UUID，账号仅显示方案内序号。它们不提供方案或账号自定义名称、账号匹配片段、客户端和账号 UUID、路径、凭据、原始日志或截图。`--status` 和 `GET /api/v1/status` 不含掉落明细。战报只返回结构化结果，请只配对可信设备。
