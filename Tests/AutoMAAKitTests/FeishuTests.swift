@@ -6,15 +6,12 @@ import Testing
 struct FeishuTests {
     private let address = "https://open.feishu.cn/open-apis/bot/v2/hook/00000000-0000-0000-0000-000000000000"
 
-    @Test("only canonical Feishu bot addresses are accepted, including after decoding")
-    func credentials() async throws {
+    @Test("only canonical Feishu bot addresses are accepted")
+    func credentials() throws {
         for invalid in ["", "http" + address.dropFirst(5), address + "?leak", address + "#other", address + "/more",
                         address.replacingOccurrences(of: ".cn/", with: ".cn.invalid/"),
                         address.replacingOccurrences(of: ".cn/", with: ".cn@invalid/"), address + "%0a"] {
             #expect(throws: PushError.address) { try FeishuCredentials(["address": invalid]) }
-            let request = PushRequest(provider: "feishu", command: .test(["address": invalid]))
-            let input = try JSONEncoder().encode(request)
-            #expect(await PushService.handle(input: input) == .address)
         }
         #expect(throws: PushError.secret) {
             try FeishuCredentials(["address": address, "secret": "bad key"])
@@ -63,7 +60,33 @@ struct FeishuTests {
         try FeishuChannel.validate(status: 200, body: Data(#"{"code":0}"#.utf8))
     }
 
-    @Test("the runner validates drafts, sends a test through a mock HTTP endpoint and maps errors")
+    @Test("only an unfinished Keychain operation identifies a Runner timeout as a Keychain timeout")
+    func runnerTimeout() throws {
+        for (diagnostics, failure) in [
+            ("", PushError.timeout),
+            ("push:keychain:begin\nsystem diagnostic", .keychainTimeout),
+            ("push:keychain:begin\npush:keychain:end", .timeout),
+            ("other push:keychain:begin", .timeout)
+        ] {
+            let result = CommandResult(exitCode: 15, standardOutput: "", standardError: diagnostics, timedOut: true)
+            #expect(throws: failure) { try PushService.validate(result) }
+        }
+        let denied = CommandResult(exitCode: 1, standardOutput: "keychain",
+                                   standardError: "push:keychain:begin\npush:keychain:end", timedOut: false)
+        #expect(throws: PushError.keychain) { try PushService.validate(denied) }
+    }
+
+    @Test("a URL session timeout is reported separately from a Runner timeout")
+    func networkTimeout() async throws {
+        let channel = FeishuChannel(credentials: try FeishuCredentials(["address": address])) {
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [TimeoutStub.self]
+            return config
+        }
+        await #expect(throws: PushError.networkTimeout) { try await channel.send(.test) }
+    }
+
+    @Test("authorization and delivery each read the same saved key, and only delivery uses the network")
     func draftTest() async throws {
         let provider = PushProvider(id: "mock", name: "", destination: "", instructions: "",
                                     guide: PushProvider.feishu.guide, fields: []) { values in
@@ -73,16 +96,39 @@ struct FeishuTests {
                 return config
             })
         }
-        for secret in ["fixture", ""] {
-            let request = PushRequest(provider: provider.id, command: .test(["address": address, "secret": secret]))
+        let id = UUID()
+        let authorize = PushCommand.authorize(id)
+        let send = PushCommand.send(id, .test)
+        #expect(authorize.timeout >= 120)
+        #expect(send.timeout == 12)
+        for (command, interactive, secret, expected) in [(authorize, true, "", nil as PushError?),
+                                                        (send, false, "fixture", nil), (send, false, "", .signature)] {
+            let request = PushRequest(provider: provider.id, command: command)
             let input = try JSONEncoder().encode(request)
-            let result = await PushService.handle(input: input, providers: [provider])
-            #expect(result == (secret.isEmpty ? .signature : nil))
+            var reads = 0
+            let result = await PushService.handle(input: input, providers: [provider]) { channel, key, canPrompt in
+                reads += 1
+                #expect(canPrompt == interactive)
+                #expect(channel.id == provider.id && key == id)
+                return ["address": address, "secret": secret]
+            }
+            #expect(reads == 1)
+            #expect(result == expected)
             #expect(await PushService.handle(input: input) == .unavailable)
         }
+        let input = try JSONEncoder().encode(PushRequest(provider: provider.id, command: send))
+        let denied = await PushService.handle(input: input, providers: [provider]) { _, _, _ in throw PushError.authorization }
+        #expect(denied == .authorization)
         #expect(await PushService.handle(input: Data()) == .unavailable)
         #expect(await PushService.handle(input: Data(count: 16_385)) == .unavailable)
     }
+}
+
+private final class TimeoutStub: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.timedOut)) }
+    override func stopLoading() {}
 }
 
 private final class FeishuStub: URLProtocol, @unchecked Sendable {

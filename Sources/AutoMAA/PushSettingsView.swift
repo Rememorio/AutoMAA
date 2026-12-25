@@ -76,6 +76,10 @@ private struct PushEditor: View {
 
     private var needsCredentials: Bool { settings == nil || replacing }
     private var readOnly: Bool { busy || model.isWorkflowRunning }
+    private var saveTitle: String {
+        if settings == nil { return "发送测试并开启" }
+        return replacing ? "发送测试并保存" : "保存"
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -122,7 +126,7 @@ private struct PushEditor: View {
                 Button { dismiss() } label: { Text(model.isWorkflowRunning ? "关闭" : "取消").frame(minWidth: 54) }
                     .keyboardShortcut(.cancelAction).disabled(busy)
                 Button { apply() } label: {
-                    Text(settings == nil ? "保存并开启" : "保存").frame(minWidth: 58)
+                    Text(saveTitle).frame(minWidth: 58)
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent).tint(.maaAction)
@@ -166,16 +170,23 @@ private struct PushEditor: View {
                         .accessibilityLabel(field.title)
                     }
                 }
+                Text("将向群里发送一张测试卡，成功后保存。")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
                 Label("使用本机钥匙串中保存的凭据", systemImage: "lock")
                     .font(.callout).foregroundStyle(.secondary)
             }
             HStack(spacing: 10) {
-                ActionTextButton(title: "发送测试消息", symbol: "paperplane", tint: .maaAccent) { test() }
+                if !needsCredentials {
+                    ActionTextButton(title: "发送测试消息", symbol: "paperplane", tint: .maaAccent) { test() }
+                }
                 if busy { ProgressView().controlSize(.small) }
                 if tested {
                     Label("\(provider.name)已接受测试消息", systemImage: "checkmark.circle")
                         .font(.callout).foregroundStyle(.secondary)
+                } else {
+                    Text("若钥匙串询问，请为 AutoMAARunner 选择“始终允许”。")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -215,10 +226,9 @@ private struct PushEditor: View {
     }
 
     private func test() {
+        guard let settings else { return }
         perform {
-            let service = PushService(provider: provider, runner: model.runnerExecutableURL,
-                                      credentialID: settings?.credentialID ?? UUID())
-            try await service.test(needsCredentials ? values : nil)
+            try await PushService(provider: provider, runner: model.runnerExecutableURL, credentialID: settings.credentialID).test()
             tested = true
         }
     }

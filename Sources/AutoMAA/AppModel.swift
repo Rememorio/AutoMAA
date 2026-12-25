@@ -940,7 +940,14 @@ final class AppModel: ObservableObject {
             next = nil
         } else if let credentials {
             let new = PushSettings(enabled: previous?.enabled ?? true, events: events)
-            try await PushService(provider: provider, runner: runnerExecutableURL, credentialID: new.credentialID).save(credentials)
+            let service = PushService(provider: provider, runner: runnerExecutableURL, credentialID: new.credentialID)
+            try await service.save(credentials)
+            do {
+                try await service.test()
+            } catch {
+                await removePushCredentials(new, for: provider)
+                throw error
+            }
             next = new
         }
         guard configuration.notifications[provider] == previous, savePushSettings(next, for: provider) else {

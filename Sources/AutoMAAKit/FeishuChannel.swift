@@ -87,7 +87,7 @@ struct FeishuChannel: NotificationChannel {
         } catch let error as PushError {
             throw error
         } catch let error as URLError where error.code == .timedOut {
-            throw PushError.timeout
+            throw PushError.networkTimeout
         } catch {
             throw PushError.offline
         }

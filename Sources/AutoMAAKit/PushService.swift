@@ -1,4 +1,5 @@
 import Foundation
+import KeychainInteraction
 import LocalAuthentication
 import Security
 
@@ -12,8 +13,15 @@ struct PushRequest: Codable, Sendable {
 enum PushCommand: Codable, Sendable {
     case create(UUID, PushCredentials)
     case remove(UUID)
-    case test(PushCredentials)
+    case authorize(UUID)
     case send(UUID, PushMessage)
+
+    var timeout: TimeInterval {
+        switch self {
+        case .send: 12
+        case .authorize, .create, .remove: 300
+        }
+    }
 }
 
 public struct PushService: Sendable, NotificationChannel {
@@ -35,9 +43,10 @@ public struct PushService: Sendable, NotificationChannel {
         try await perform(.remove(credentialID))
     }
 
-    public func test(_ draft: PushCredentials?) async throws {
-        if let draft { try await perform(.test(draft)) }
-        else { try await send(.test) }
+    public func test() async throws {
+        // A one-time approval in the interactive process must not count as unattended access.
+        try await perform(.authorize(credentialID))
+        try await send(.test)
     }
 
     func send(_ message: PushMessage) async throws {
@@ -50,19 +59,44 @@ public struct PushService: Sendable, NotificationChannel {
         let result: CommandResult
         do {
             result = try await CommandRunner(standardInput: data).run(
-                executable: runner.path, arguments: ["--push"], timeout: 12)
+                executable: runner.path, arguments: ["--push"], timeout: command.timeout)
         } catch { throw PushError.unavailable }
-        if result.timedOut { throw PushError.timeout }
+        try Self.validate(result)
+    }
+
+    static func validate(_ result: CommandResult) throws {
+        if result.timedOut {
+            let last = result.standardError.split(whereSeparator: \.isNewline)
+                .last { $0 == keychainBegin || $0 == keychainEnd }
+            throw last == keychainBegin ? PushError.keychainTimeout : .timeout
+        }
         guard result.succeeded, result.standardOutput == "ok" else {
             throw PushError(rawValue: result.standardOutput) ?? .unavailable
         }
     }
 
-    public static func handle(input: Data) async -> PushError? {
-        await handle(input: input, providers: PushProvider.all)
+    // The Runner may be terminated while macOS waits for permission. Only emit fixed markers.
+    private static let keychainBegin: Substring = "push:keychain:begin"
+    private static let keychainEnd: Substring = "push:keychain:end"
+
+    private static func withKeychain<T>(_ operation: () throws -> T) rethrows -> T {
+        func mark(_ stage: Substring) {
+            try? FileHandle.standardError.write(contentsOf: Data("\n\(stage)\n".utf8))
+        }
+        mark(keychainBegin)
+        defer { mark(keychainEnd) }
+        return try operation()
     }
 
-    static func handle(input: Data, providers: [PushProvider]) async -> PushError? {
+    public static func handle(input: Data) async -> PushError? {
+        await handle(input: input, providers: PushProvider.all) { provider, id, interactive in
+            if !interactive && !AutoMAADisableKeychainInteraction() { throw PushError.keychain }
+            return try PushKeychain(provider: provider, id: id).load(interactive: interactive)
+        }
+    }
+
+    static func handle(input: Data, providers: [PushProvider],
+                       load: (PushProvider, UUID, Bool) throws -> PushCredentials) async -> PushError? {
         guard input.count <= 16_384,
               let request = try? JSONDecoder().decode(PushRequest.self, from: input),
               let provider = providers.first(where: { $0.id == request.provider }) else { return .unavailable }
@@ -70,13 +104,13 @@ public struct PushService: Sendable, NotificationChannel {
             switch request.command {
             case let .create(id, value):
                 _ = try provider.makeChannel(value)
-                try PushKeychain(provider: provider, id: id).create(value)
+                try withKeychain { try PushKeychain(provider: provider, id: id).create(value) }
             case let .remove(id):
-                try PushKeychain(provider: provider, id: id).remove()
-            case let .test(value):
-                try await provider.makeChannel(value).send(.test)
+                try withKeychain { try PushKeychain(provider: provider, id: id).remove() }
+            case let .authorize(id):
+                _ = try withKeychain { try load(provider, id, true) }
             case let .send(id, message):
-                let value = try PushKeychain(provider: provider, id: id).load()
+                let value = try withKeychain { try load(provider, id, false) }
                 try await provider.makeChannel(value).send(message)
             }
             return nil
@@ -91,13 +125,10 @@ private struct PushKeychain {
     let id: UUID
 
     private var query: [String: Any] {
-        let context = LAContext()
-        context.interactionNotAllowed = true
-        return [
+        [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "com.rememorio.AutoMAA.Push.\(provider.id)",
-            kSecAttrAccount as String: id.uuidString,
-            kSecUseAuthenticationContext as String: context
+            kSecAttrAccount as String: id.uuidString
         ]
     }
 
@@ -108,12 +139,19 @@ private struct PushKeychain {
         guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw PushError.keychain }
     }
 
-    func load() throws -> PushCredentials {
+    func load(interactive: Bool) throws -> PushCredentials {
         var item = query
+        if !interactive {
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            item[kSecUseAuthenticationContext as String] = context
+        }
         item[kSecReturnData as String] = true
         item[kSecMatchLimit as String] = kSecMatchLimitOne
         var data: CFTypeRef?
-        guard SecItemCopyMatching(item as CFDictionary, &data) == errSecSuccess,
+        let status = SecItemCopyMatching(item as CFDictionary, &data)
+        if status == errSecInteractionNotAllowed { throw PushError.authorization }
+        guard status == errSecSuccess,
               let bytes = data as? Data,
               let credentials = try? JSONDecoder().decode(PushCredentials.self, from: bytes)
         else { throw PushError.keychain }
