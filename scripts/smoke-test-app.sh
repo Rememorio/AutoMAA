@@ -69,7 +69,7 @@ wait "$APP_PID" || true
 APP_PID=""
 
 # Read the same saved status after the GUI exits, without registering a background job.
-for asset in index.html app.css app.js manifest.webmanifest sw.js icon.png icon-192.png; do
+for asset in index.html app.css app.js manifest.webmanifest sw.js icon.png icon-192.png overview.png; do
     /bin/test -s "$APP_PATH/Contents/Resources/RemoteWeb/$asset"
 done
 RUNNER="$APP_PATH/Contents/MacOS/AutoMAARunner"

@@ -59,6 +59,7 @@ WEB_ROOT="$APP_DIR/Contents/Resources/RemoteWeb"
 /bin/cp "$PROJECT_DIR"/RemoteWeb/{index.html,app.css,app.js,sw.js,manifest.webmanifest} "$WEB_ROOT/"
 /usr/bin/sips -z 512 512 "$PROJECT_DIR/Assets/AutoMAA-logo.png" --out "$WEB_ROOT/icon.png" >/dev/null
 /usr/bin/sips -z 192 192 "$PROJECT_DIR/Assets/AutoMAA-logo.png" --out "$WEB_ROOT/icon-192.png" >/dev/null
+/usr/bin/sips -Z 512 "$PROJECT_DIR/Assets/AutoMAA-overview.png" --out "$WEB_ROOT/overview.png" >/dev/null
 /bin/cp "$PROJECT_DIR/CHANGELOG.md" "$APP_DIR/Contents/Resources/CHANGELOG.md"
 
 sign_bundle_component() {

@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#f4f6f7" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#141719" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f5f6f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#151618" media="(prefers-color-scheme: dark)">
   <meta name="referrer" content="same-origin">
   <title>AutoMAA</title>
   <link rel="manifest" href="/manifest.webmanifest">
@@ -29,7 +29,10 @@
     <symbol id="base" viewBox="0 0 24 24"><path d="m2 11 10-9 10 9M5 9v12h14V9m-9 12v-7h4v7"/></symbol>
     <symbol id="shop" viewBox="0 0 24 24"><path d="M3 3h2l3 13h11l3-9H6M10 20h.5M18 20h.5"/></symbol>
     <symbol id="award" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="5" rx="1"/><path d="M5 13v8h14v-8m-7 8V8m0 0C2 8 5-4 12 8c7-12 10 0 0 0Z"/></symbol>
-    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
+    <symbol id="sanity" viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-12h-7z" fill="currentColor"/></symbol>
+    <symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M8 14h2m4 0h2m-8 3h2"/></symbol>
+    <symbol id="drop" viewBox="0 0 24 24"><path d="m3 7 9-5 9 5v10l-9 5-9-5V7l9 5 9-5m-9 5v10M8 5l9 5"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5zM8 12l3 3 5-6"/></symbol>
     <symbol id="completed" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
     <symbol id="failed" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></symbol>
     <symbol id="stopped" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M6 18 18 6"/></symbol>
@@ -39,7 +42,7 @@
 
   <main id="welcome" class="welcome">
     <div>
-      <img src="/icon.png" alt="AutoMAA" width="92" height="92">
+      <img src="/overview.png" alt="" width="144" height="108">
       <h1 id="welcome-title">正在连接 Mac</h1>
       <p id="intro">正在读取 AutoMAA 的运行状态…</p>
       <noscript>请在浏览器中启用 JavaScript 后重新打开。</noscript>
@@ -51,7 +54,7 @@
         <input id="name" placeholder="方便在 Mac 上辨认这台设备" maxlength="32" required enterkeyhint="done">
         <p role="alert" id="pair-error" class="danger"></p>
         <button class="primary">配对并连接</button>
-        <p class="hint">仅在自己的设备上配对。可在 Mac 上管理访问权限。</p>
+        <p class="hint"><svg aria-hidden="true"><use href="#shield"/></svg>请仅在自己的设备上配对</p>
       </form>
       <button id="reconnect" class="primary" hidden>重新连接</button>
     </div>
@@ -60,20 +63,20 @@
   <div id="workspace" hidden>
     <header>
       <div class="bar">
-        <div class="brand"><img src="/icon-192.png" width="36" height="36" alt="">AutoMAA</div>
+        <div class="brand"><img src="/icon-192.png" width="32" height="32" alt="">AutoMAA</div>
         <nav aria-label="主导航">
           <button data-page="overview" aria-current="page"><svg aria-hidden="true"><use href="#overview"/></svg>总览</button>
           <button data-page="plans"><svg aria-hidden="true"><use href="#plans"/></svg>方案</button>
           <button data-page="history"><svg aria-hidden="true"><use href="#history"/></svg>记录</button>
         </nav>
-        <button id="device" aria-haspopup="dialog" title="连接与权限"></button>
+        <div class="tools">
+          <button id="device" aria-haspopup="dialog" title="连接与权限"></button>
+          <button id="refresh" aria-label="刷新状态"><svg aria-hidden="true"><use href="#refresh-symbol"/></svg></button>
+        </div>
       </div>
     </header>
     <main class="page">
-      <div class="heading">
-        <h1 id="page-title" tabindex="-1">总览</h1>
-        <button id="refresh" aria-label="刷新状态"><span></span><svg aria-hidden="true"><use href="#refresh-symbol"/></svg></button>
-      </div>
+      <h1 id="page-title" tabindex="-1">总览</h1>
       <p id="warning" role="alert"></p>
       <p id="feedback" role="status"></p>
       <div id="content"></div>

@@ -187,7 +187,8 @@ actor RemoteRouter {
     private static let files = [
         "index.html": "text/html; charset=utf-8", "app.css": "text/css; charset=utf-8",
         "app.js": "text/javascript; charset=utf-8", "sw.js": "text/javascript; charset=utf-8",
-        "manifest.webmanifest": "application/manifest+json", "icon.png": "image/png", "icon-192.png": "image/png"
+        "manifest.webmanifest": "application/manifest+json",
+        "icon.png": "image/png", "icon-192.png": "image/png", "overview.png": "image/png"
     ]
 
     private func page(_ path: String) -> RemoteHTTPResponse {
