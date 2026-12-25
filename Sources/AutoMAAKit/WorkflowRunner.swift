@@ -988,31 +988,27 @@ public final class WorkflowRunner {
             }
         }
         report.unexecutedSteps = max(0, totalSteps - completedSteps - report.failedSteps - report.unconfirmedSteps)
+        let summary = report.runSummary
+        let phase: RunnerPhase
+        let level: LogLevel
+        let message: String
         if let fatalError = report.fatalError {
-            emit(.failed, "流程中止：\(fatalError)", Double(visitedSteps) / Double(totalSteps), .error)
+            (phase, level, message) = (.failed, .error, "流程中止：\(fatalError)")
         } else if report.cancelled {
-            emit(.cancelled, "流程已安全停止，当前客户端已关闭且连接已释放", Double(visitedSteps) / Double(totalSteps), .warning)
-        } else if let summary = report.runSummary, summary.isPartial {
+            (phase, level, message) = (.cancelled, .warning, "流程已安全停止，当前客户端已关闭且连接已释放")
+        } else if let summary, summary.isPartial {
             let suffix = report.attentionMessages.isEmpty ? "" : "；\(attentionSummary(report.attentionMessages))"
             let noticeSuffix = report.notices.isEmpty ? "" : "，另有 \(report.notices.count) 项结果需要确认"
-            emit(
-                .completed,
-                "流程部分完成：\(summary.completionDescription)\(noticeSuffix)\(suffix)",
-                1,
-                .warning,
-                runSummary: summary
-            )
+            (phase, level, message) = (.completed, .warning, "流程部分完成：\(summary.completionDescription)\(noticeSuffix)\(suffix)")
         } else if !report.attentionMessages.isEmpty {
-            emit(.completed, attentionSummary(report.attentionMessages), 1, .warning, runSummary: report.runSummary)
-        } else if report.failedSteps > 0 {
-            let suffix = report.notices.isEmpty ? "" : "，另有 \(report.notices.count) 项结果需要确认"
-            emit(.completed, "流程完成，\(report.failedSteps) 个步骤失败\(suffix)", 1, .warning, runSummary: report.runSummary)
+            (phase, level, message) = (.completed, .warning, attentionSummary(report.attentionMessages))
         } else if !report.notices.isEmpty {
-            emit(.completed, noticeSummary(plan: plan, notices: report.notices), 1, .warning, runSummary: report.runSummary)
+            (phase, level, message) = (.completed, .warning, noticeSummary(plan: plan, notices: report.notices))
         } else {
-            emit(.completed, report.runSummary?.successMessage(planName: plan.displayName) ?? "本轮运行已结束",
-                 1, .success, runSummary: report.runSummary)
+            (phase, level, message) = (.completed, .success, summary?.successMessage(planName: plan.displayName) ?? "本轮运行已结束")
         }
+        let progress = phase == .completed ? 1 : Double(visitedSteps) / Double(totalSteps)
+        emit(phase, message, progress, level, runSummary: summary, runAccounts: report.accounts)
         return report
     }
 
@@ -3174,6 +3170,7 @@ public final class WorkflowRunner {
         details: String? = nil,
         recruitRarity: Int? = nil,
         runSummary: WorkflowRunSummary? = nil,
+        runAccounts: [RunDigest.Account]? = nil,
         updateInformation: MAAUpdateInformation? = nil,
         fightResult: FightResult? = nil,
         executedFightPhases: [FightResult]? = nil,
@@ -3198,6 +3195,7 @@ public final class WorkflowRunner {
             task: task,
             recruitRarity: recruitRarity,
             runSummary: runSummary,
+            runAccounts: runAccounts,
             updateInformation: updateInformation,
             fightResult: fightResult.map { SensitiveDataRedactor.redact($0, sensitiveValues: currentSensitiveValues) },
             executedFightPhases: executedFightPhases?.map { SensitiveDataRedactor.redact($0, sensitiveValues: currentSensitiveValues) },

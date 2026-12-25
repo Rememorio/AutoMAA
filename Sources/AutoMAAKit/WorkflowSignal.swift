@@ -3,10 +3,10 @@ import Foundation
 /// Only structured, non-identifying information leaves the workflow through these signals.
 public struct RunDigest: Equatable, Sendable {
     public enum Outcome: Sendable { case completed, partial, failed, stopped }
-    public enum Attention: Sendable {
+    public enum Attention: String, Codable, Sendable {
         case update, login, maintenance, account, screenCapture, timeout, connection, client
     }
-    public struct Account: Equatable, Sendable {
+    public struct Account: Codable, Equatable, Sendable {
         var number: Int
         var client: ClientKind
         var resolved = 0
@@ -16,11 +16,11 @@ public struct RunDigest: Equatable, Sendable {
         var unconfirmed = false
         var attention: Attention?
         var battles: [Battle] = []
-        var drops: [String] = []
+        var drops: [FightDrops.Highlight] = []
         var sanity: SanityReading?
     }
 
-    struct Battle: Equatable, Sendable {
+    struct Battle: Codable, Equatable, Sendable {
         let stage: String
         let count: Int
         let lowerBound: Bool
@@ -30,15 +30,14 @@ public struct RunDigest: Equatable, Sendable {
             count = result.times
             lowerBound = (result.unrecognizedSettlements ?? 0) > 0
             reason = result.reason
-            if result.kind == .annihilation {
-                stage = "剿灭"
-            } else if let code = FightStagePolicy.regularStage(from: result.stage ?? "", times: count),
-                      code.utf8.count <= 24, code.wholeMatch(of: /[A-Z0-9]{1,6}(?:-[A-Z0-9]{1,6}){1,4}/) != nil,
-                      SensitiveDataRedactor.redact(code, sensitiveValues: sensitiveValues) == code {
-                stage = code
-            } else {
-                stage = "作战"
-            }
+            stage = result.kind == .annihilation ? "剿灭" : Self.stageCode(result.stage, count: count, sensitiveValues: sensitiveValues)
+        }
+
+        static func stageCode(_ stage: String?, count: Int, sensitiveValues: [String]) -> String {
+            guard let code = FightStagePolicy.regularStage(from: stage ?? "", times: count),
+                  code.utf8.count <= 24, code.wholeMatch(of: /[A-Z0-9]{1,6}(?:-[A-Z0-9]{1,6}){1,4}/) != nil,
+                  SensitiveDataRedactor.redact(code, sensitiveValues: sensitiveValues) == code else { return "作战" }
+            return code
         }
     }
 

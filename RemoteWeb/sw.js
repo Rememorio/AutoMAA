@@ -1,6 +1,6 @@
 // Only the static shell is available offline. The API always needs a live, authenticated connection.
 // Bump when the static shell changes so installed apps replace the offline cache.
-const version = 'automaa-shell-v1'
+const version = 'automaa-shell-v2'
 const shell = ['/', '/app.css', '/app.js', '/manifest.webmanifest', '/icon.png', '/icon-192.png']
 
 self.addEventListener('install', event => {

@@ -108,6 +108,63 @@ final class RemoteRouterTests {
         #expect(await send("/").status == 403)
     }
 
+    @Test("paired reports are fetched on demand without raw history, credentials or control privileges")
+    func reports() async throws {
+        let history = HistoryStore(directories: directories)
+        let id = UUID()
+        let path = "/api/v1/reports/" + id.uuidString
+        let result = FightResult(status: .completed, stage: "1-7", times: 3, totalDrops: "private drops")
+        let accounts: [RunDigest.Account] = [
+            .init(number: 1, client: .official, resolved: 2, total: 2, completed: [.recruit],
+                  battles: [.init(result, sensitiveValues: [])],
+                  drops: [.init(name: "源岩", quantity: 4), .init(name: "private selector", quantity: 3),
+                          .init(name: "private@example.org", quantity: 1)],
+                  sanity: .init(current: 20, maximum: 135, observedAt: now.addingTimeInterval(-720))),
+            .init(number: 2, client: .yoStarJP, resolved: 1, total: 2, completed: [.recruit],
+                  failures: [.infrast], attention: .connection),
+            .init(number: 3, client: .official, resolved: 2, total: 2)
+        ]
+        try history.append(.init(timestamp: now, level: .warning, message: "private log", details: "private details",
+                                 runID: id, phase: .completed, planID: plan.id,
+                                 runSummary: .init(completedSteps: 5, failedSteps: 1, unexecutedSteps: 0, totalSteps: 6),
+                                 runAccounts: accounts))
+        try history.append(.init(timestamp: now.addingTimeInterval(1), level: .warning, message: "private push failure",
+                                 runID: id, phase: .completed, planID: plan.id))
+        #expect(await send(path).status == 401)
+        try await pair(control: false)
+        let status = try await snapshot()
+        #expect(status.status.history.first?.hasReport == true)
+        #expect(status.status.history.first?.reason == "基建失败")
+        #expect(status.status.history.first?.stepSummary == "5/6 个步骤完成，1 个失败")
+        #expect(!String(decoding: try status.status.json(), as: UTF8.self).contains("源岩"))
+        #expect(await send(path, headers: ["origin": "https://other.example"]).status == 403)
+        #expect(await send(path, headers: ["x-automaa": nil]).status == 403)
+        #expect(await send(path + "/extra").status == 404)
+        let response = await send(path)
+        #expect(response.status == 200 && response.headers["Cache-Control"] == "no-store")
+        let data = String(decoding: response.body, as: UTF8.self)
+        for hidden in ["private", "details", "message", "itemId", "credentials", "selector", "fightResult"] {
+            #expect(!data.contains(hidden))
+        }
+        let body = try #require(JSONSerialization.jsonObject(with: response.body) as? [String: Any])
+        #expect(body["carried"] as? Int == 1)
+        #expect(body["commonTasks"] as? [String] == ["公开招募"])
+        let rows = try #require(body["accounts"] as? [[String: Any]])
+        #expect(rows.compactMap { $0["number"] as? Int } == [2, 1])
+        #expect(data.contains("基建失败") && data.contains("连接异常"))
+        #expect(data.contains("1-7 × 3") && data.contains("源岩"))
+        #expect((rows.last?["sanity"] as? [String: Any])?["current"] as? Int == 22)
+        let later = try #require(JSONSerialization.jsonObject(with: await send(path, after: 720).body) as? NSDictionary)
+        #expect(later.isEqual(to: body))
+        try Data("invalid".utf8).write(to: directories.configuration)
+        #expect(await send(path).status == 503)
+        try ConfigurationStore(directories: directories).save(configuration)
+        try history.clear()
+        #expect(await send(path).status == 404)
+        #expect(await send("/api/v1/logout", body: Data("{}".utf8)).status == 200)
+        #expect(await send(path).status == 401)
+    }
+
     @Test("cross-site or incorrectly framed requests cannot consume an invitation or access a paired session")
     func sameOrigin() async throws {
         let invitation = try invitation()

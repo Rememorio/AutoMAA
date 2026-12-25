@@ -22,6 +22,8 @@ public struct RemoteStatus: Codable, Sendable {
         public let current: Int
         public let maximum: Int
         public let observedAt: Date
+        public let estimatedCurrent: Int
+        public let fullAt: Date
     }
 
     public struct Run: Codable, Sendable {
@@ -43,10 +45,12 @@ public struct RemoteStatus: Codable, Sendable {
         public let completedSteps: Int
         public let totalSteps: Int?
         public let unexecutedSteps: Int?
+        public let stepSummary: String?
         public let needsAttention: Bool
         public let reason: String?
         public let stale: Bool
         public let stopping: Bool
+        public let hasReport: Bool
     }
 
     public let schemaVersion: Int
@@ -77,10 +81,9 @@ public struct RemoteStatus: Codable, Sendable {
             let accounts = configuration.targets(of: plan)
             let sanity = accounts.enumerated().compactMap { position, target -> Sanity? in
                 guard let value = readings.reading(client: target.client, account: target.account),
-                      value.isReliable, value.observedAt <= now,
-                      now.timeIntervalSince(value.observedAt) < 24 * 3600 else { return nil }
+                      let estimate = value.estimate(at: now) else { return nil }
                 return Sanity(accountNumber: position + 1, current: value.current, maximum: value.maximum,
-                              observedAt: value.observedAt)
+                              observedAt: value.observedAt, estimatedCurrent: estimate.current, fullAt: estimate.fullAt)
             }
             let continuation = PlanContinuation(configuration: configuration, planID: plan.id, state: state,
                                                 history: [], weeklyAnnihilation: weekly, stageMemory: memory, now: now)
@@ -113,16 +116,30 @@ public struct RemoteStatus: Codable, Sendable {
                        progress: min(1, max(0, last?.progress ?? 0)), accountNumber: index.map { $0 + 1 },
                        accountCount: accounts?.count, task: last?.task?.title, completedSteps: session?.completedTaskCount ?? 0,
                        totalSteps: plan.map { $0.enabledTasks.count * (accounts?.count ?? 0) }, unexecutedSteps: nil,
-                       needsAttention: last?.phase == .attention, reason: nil,
+                       stepSummary: nil, needsAttention: last?.phase == .attention, reason: nil,
                        stale: last == nil || updated > now || now.timeIntervalSince(updated) > 300,
-                       stopping: control.isStopRequested(for: identity))
+                       stopping: control.isStopRequested(for: identity), hasReport: false)
         }
-        let history = sessions.lazy.filter { $0.runID != live?.runID }.compactMap { session -> Run? in
+        let history = recent(sessions, excluding: live?.runID).compactMap { session -> Run? in
             guard let id = session.runID, let planID = session.planID else { return nil }
             return Run(history: session, id: id, planID: planID, planNumber: plans.first { $0.id == planID }?.number)
         }
         return Self(schemaVersion: 1, generatedAt: now, busy: live != nil || ProcessLock.isHeld(at: directories.lock),
-                    active: active, plans: plans, history: Array(history.prefix(20)))
+                    active: active, plans: plans, history: history)
+    }
+
+    private static func recent(_ sessions: [ActivitySession], excluding live: UUID?) -> [ActivitySession] {
+        Array(sessions.lazy.filter { $0.runID != nil && $0.planID != nil && $0.runID != live }.prefix(20))
+    }
+
+    static func report(for id: UUID, in directories: AppDirectories) throws -> RunReport? {
+        let sessions = ActivityHistory.sessions(from: try HistoryStore(directories: directories).readEntries())
+        let live = WorkflowRunControl(directories: directories).activeRun()?.runID
+        guard let end = recent(sessions, excluding: live).first(where: { $0.runID == id })?.recordedEnd,
+              let accounts = end.runAccounts, !accounts.isEmpty else { return nil }
+        let configuration = try ConfigurationStore(directories: directories).readExisting()
+        let selectors = configuration.clients.flatMap { $0.accounts.map(\.accountSelector) }
+        return RunReport(accounts, at: end.timestamp, sensitiveValues: selectors)
     }
 }
 
@@ -134,13 +151,19 @@ private extension AppConfiguration {
     }
 }
 
-private extension RemoteStatus.Run {
-    init(history session: ActivitySession, id: UUID, planID: UUID, planNumber: Int?) {
+private extension ActivitySession {
+    var recordedEnd: LogEntry? {
         // A notification failure can append a .completed warning with no run summary.
-        let end = session.entries.last {
+        entries.last {
             $0.phase == .failed || $0.phase == .cancelled
                 || ($0.phase == .completed && ($0.level == .success || $0.runSummary != nil))
         }
+    }
+}
+
+private extension RemoteStatus.Run {
+    init(history session: ActivitySession, id: UUID, planID: UUID, planNumber: Int?) {
+        let end = session.recordedEnd
         let last = end ?? session.entries.last
         let summary = session.runSummary
         let outcome: Outcome = switch end?.phase {
@@ -155,7 +178,8 @@ private extension RemoteStatus.Run {
             reason = "未记录结束状态"
         case .failed, .partial:
             let fight = session.entries.last { $0.fightResult?.isResolved == false }?.fightResult
-            reason = end?.startBlocker?.title ?? fight?.reason?.recordedTitle ?? "请在 Mac 查看运行记录"
+            reason = end?.startBlocker?.title ?? fight?.reason?.recordedTitle
+                ?? end?.runAccounts?.lazy.compactMap { $0.alerts.first }.first ?? "请在 Mac 查看运行记录"
         case .completed where end?.level == .warning:
             reason = "有待确认的提醒"
         default:
@@ -165,7 +189,8 @@ private extension RemoteStatus.Run {
                   updatedAt: last?.timestamp ?? session.endedAt, outcome: outcome, phase: last?.phase ?? .idle,
                   progress: min(1, max(0, last?.progress ?? 0)), accountNumber: nil, accountCount: nil, task: nil,
                   completedSteps: session.completedTaskCount, totalSteps: summary?.totalSteps,
-                  unexecutedSteps: summary?.unexecutedSteps, needsAttention: reason != nil,
-                  reason: reason, stale: outcome == .interrupted, stopping: false)
+                  unexecutedSteps: summary?.unexecutedSteps, stepSummary: summary?.completionDescription, needsAttention: reason != nil,
+                  reason: reason, stale: outcome == .interrupted, stopping: false,
+                  hasReport: end?.runAccounts?.isEmpty == false)
     }
 }

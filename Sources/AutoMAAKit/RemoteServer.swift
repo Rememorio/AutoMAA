@@ -93,7 +93,7 @@ actor RemoteRouter {
         else { return .error(403, "请从配对页面访问。") }
         do {
             if post, request.path == "/api/v1/pair" {
-                let pair = try JSONDecoder().decode(Pair.self, from: request.body)
+                guard let pair = try? JSONDecoder().decode(Pair.self, from: request.body) else { return .badRequest }
                 let token = try access.pair(endpoint: endpoint, code: pair.code, name: pair.name, now: now)
                 if endpoint.localOnly { return try .encoded(["token": token]) }
                 return .json(cookie: cookie(token))
@@ -106,13 +106,21 @@ actor RemoteRouter {
                 return .json(cookie: endpoint.localOnly ? nil : cookie(""))
             case ("GET", "/api/v1/status"):
                 let (configuration, status) = try snapshot(now: now)
+                _ = try access.authenticate(endpoint: endpoint, token: token, now: now)
                 let current = Revision(configuration: configuration, status: status)
                 if revision?.matches(current) != true { revision = current }
                 let session = Session(name: device.name, canControl: device.canControl)
                 return try .encoded(Snapshot(status: status, device: session, revision: revision?.id ?? current.id))
+            case ("GET", let path) where path.hasPrefix("/api/v1/reports/"):
+                let value = path.dropFirst("/api/v1/reports/".count)
+                guard value.utf8.count == 36, let id = UUID(uuidString: String(value)),
+                      let report = try RemoteStatus.report(for: id, in: directories)
+                else { return .error(404, "这次战报已不可用，请刷新记录。") }
+                _ = try access.authenticate(endpoint: endpoint, token: token, now: now)
+                return try .encoded(report)
             case ("POST", "/api/v1/command"):
                 guard device.canControl else { return .error(403, "这台设备仅可查看。") }
-                let command = try JSONDecoder().decode(RemoteCommand.self, from: request.body)
+                guard let command = try? JSONDecoder().decode(RemoteCommand.self, from: request.body) else { return .badRequest }
                 guard command.revision == revision?.id, !recentRequests.contains(command.requestID)
                 else { return .conflict }
                 let (configuration, status) = try snapshot(now: now)
@@ -147,19 +155,15 @@ actor RemoteRouter {
             return .error(429, RemoteAccessError.limit.localizedDescription)
         } catch is WorkflowRunControlError {
             return .conflict
-        } catch is DecodingError {
-            return .error(400, "请求格式有误，请刷新页面。")
         } catch {
             return .error(503, "无法读取状态或执行操作，请在 Mac 上检查。")
         }
     }
 
     private func snapshot(now: Date) throws -> (AppConfiguration, RemoteStatus) {
-        do {
-            let configuration = try ConfigurationStore(directories: directories).readExisting()
-            let status = try RemoteStatus.read(in: directories, configuration: configuration, now: now)
-            return (configuration, status)
-        } catch { throw RemoteAccessError.storage }
+        let configuration = try ConfigurationStore(directories: directories).readExisting()
+        let status = try RemoteStatus.read(in: directories, configuration: configuration, now: now)
+        return (configuration, status)
     }
 
     /// Changes to progress alone must not invalidate a stop confirmation.
@@ -229,6 +233,7 @@ struct RemoteCommand: Codable, Sendable {
 }
 
 private extension RemoteHTTPResponse {
+    static var badRequest: Self { .error(400, "请求格式有误，请刷新页面。") }
     static var conflict: Self { .error(409, "运行状态或方案已变化，请刷新后重试。") }
 
     static func error(_ status: Int, _ reason: String = "请求无效。") -> Self {

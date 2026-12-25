@@ -15,7 +15,21 @@ struct FightDrops: Equatable, Sendable {
         for (id, quantity) in other.quantities { add(id, quantity: quantity) }
     }
 
-    func highlights(in names: [String: String], sensitiveValues: [String]) -> [String] {
+    struct Highlight: Codable, Equatable, Sendable {
+        let name: String
+        let quantity: Int
+
+        func isValid(sensitiveValues: [String]) -> Bool {
+            (1...999_999).contains(quantity) && (1...72).contains(name.utf8.count)
+                && name.rangeOfCharacter(from: .letters) != nil
+                && name.wholeMatch(of: /[\p{L}\p{N} ·“”《》：！!\-]+/) != nil
+                && SensitiveDataRedactor.redact(name, sensitiveValues: sensitiveValues) == name
+        }
+
+        var summary: String { "\(name) × \(quantity)" }
+    }
+
+    func highlights(in names: [String: String], sensitiveValues: [String]) -> [Highlight] {
         // Put materials and orundum ahead of event tokens and incidental LMD.
         func priority(_ id: String) -> Int {
             if id == "4001" { return 2 }
@@ -24,13 +38,12 @@ struct FightDrops: Equatable, Sendable {
         let sorted = quantities.sorted { lhs, rhs in
             (priority(lhs.key), -lhs.value, lhs.key) < (priority(rhs.key), -rhs.value, rhs.key)
         }
-        var result: [String] = []
+        var result: [Highlight] = []
         for (id, count) in sorted {
-            guard let name = names[id], (1...72).contains(name.utf8.count),
-                  name.rangeOfCharacter(from: .letters) != nil,
-                  name.wholeMatch(of: /[\p{L}\p{N} ·“”《》：！!\-]+/) != nil,
-                  SensitiveDataRedactor.redact(name, sensitiveValues: sensitiveValues) == name else { continue }
-            result.append("\(name) × \(count)")
+            guard let name = names[id] else { continue }
+            let drop = Highlight(name: name, quantity: count)
+            guard drop.isValid(sensitiveValues: sensitiveValues) else { continue }
+            result.append(drop)
             if result.count == 3 { break }
         }
         return result

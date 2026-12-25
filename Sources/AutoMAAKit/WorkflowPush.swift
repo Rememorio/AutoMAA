@@ -87,29 +87,21 @@ struct PushComposer {
 
 private extension RunDigest {
     func summaryLines() -> [String] {
-        let pending = accounts.filter(\.needsReview)
-        let active = accounts.filter { !$0.needsReview && (!$0.battles.isEmpty || !$0.completed.isEmpty) }
-        let carried = accounts.count - active.count - pending.count
+        let report = RunReport(accounts, at: finishedAt)
         var lines: [String] = []
         if let steps, steps.totalSteps > 0 {
             lines.append(steps.completionDescription)
         }
-        if carried > 0 { lines.append("\(carried) 个账号此前已处理") }
-
-        // Keep alerts visible even when the full plan is too large for a single card.
-        let rows = pending + active
-        let common = rows.count > 1 ? rows.dropFirst().reduce(rows.first?.completed ?? []) { tasks, account in
-            tasks.filter(account.completed.contains)
-        } : []
-        if !common.isEmpty {
-            lines.append("均已完成 · " + common.map(\.title).joined(separator: "、"))
+        if report.carried > 0 { lines.append("\(report.carried) 个账号此前已处理") }
+        if !report.commonTasks.isEmpty {
+            lines.append("均已完成 · " + report.commonTasks.joined(separator: "、"))
         }
         var bytes = 0
-        for (index, account) in rows.enumerated() {
-            let row = account.summary(at: finishedAt, excluding: common)
+        for (index, account) in report.accounts.enumerated() {
+            let row = account.summary(at: finishedAt)
             bytes += row.utf8.count
             if index >= 30 || bytes > 12_000 {
-                lines.append("另有 \(rows.count - index) 个账号，详见运行记录。")
+                lines.append("另有 \(report.accounts.count - index) 个账号，详见运行记录。")
                 break
             }
             lines.append(row)
@@ -118,55 +110,24 @@ private extension RunDigest {
     }
 }
 
-private extension RunDigest.Account {
-    var needsReview: Bool { attention != nil || unconfirmed || !failures.isEmpty || resolved < total }
-
-    func summary(at date: Date, excluding common: [TaskKind]) -> String {
-        var header = ["账号 \(number)", client.title]
-        if needsReview { header.append("\(resolved)/\(total) 已处理") }
-        var lines = [header.joined(separator: " · ")]
-        if !failures.isEmpty { lines.append(failures.map(\.title).joined(separator: "、") + "失败") }
-        if unconfirmed { lines.append("作战待确认，请核对结算记录") }
-        if let attention {
-            let action = switch attention {
-            case .update: "请检查游戏更新"
-            case .login: "请检查登录状态"
-            case .maintenance: "可能正在维护"
-            case .account: "请检查账号匹配"
-            case .screenCapture: "请授予录屏权限"
-            case .timeout: "执行超时"
-            case .connection: "连接异常，请检查网络和 MaaTools"
-            case .client: "请检查游戏客户端"
-            }
-            lines.append(action)
-        }
-        if !battles.isEmpty { lines.append(battles.map(\.summary).joined(separator: " · ")) }
-        if !drops.isEmpty { lines.append("已识别掉落　" + drops.joined(separator: "、")) }
-        if let sanity, let estimate = sanity.estimate(at: date) {
+private extension RunReport.Account {
+    func summary(at date: Date) -> String {
+        var header = ["账号 \(number)", server]
+        if !alerts.isEmpty { header.append("\(resolved)/\(total) 已处理") }
+        var lines = [header.joined(separator: " · ")] + alerts
+        if !battles.isEmpty { lines.append(battles.joined(separator: " · ")) }
+        if !drops.isEmpty { lines.append("已识别掉落　" + drops.map(\.summary).joined(separator: "、")) }
+        if let sanity {
             let calendar = Calendar.current
-            let day = calendar.isDate(estimate.fullAt, inSameDayAs: date) ? "" : "明天 "
-            let time = String(format: "%02d:%02d", calendar.component(.hour, from: estimate.fullAt),
-                              calendar.component(.minute, from: estimate.fullAt))
-            let full = estimate.fullAt <= date ? "已满" : "\(day)\(time) 回满"
-            lines.append("预计理智 \(estimate.current)/\(sanity.maximum) · \(full)")
+            let day = calendar.isDate(sanity.fullAt, inSameDayAs: date) ? "" : "明天 "
+            let time = String(format: "%02d:%02d", calendar.component(.hour, from: sanity.fullAt),
+                              calendar.component(.minute, from: sanity.fullAt))
+            let full = sanity.fullAt <= date ? "已满" : "\(day)\(time) 回满"
+            lines.append("预计理智 \(sanity.current)/\(sanity.maximum) · \(full)")
         }
-        let tasks = completed.filter { !common.contains($0) }
-        if !tasks.isEmpty { lines.append("已完成 · " + tasks.map(\.title).joined(separator: "、")) }
-        if lines.count == 1 {
-            lines[0] += needsReview ? " · 尚有任务未执行" : " · 完成"
-        }
+        if !tasks.isEmpty { lines.append("已完成 · " + tasks.joined(separator: "、")) }
+        if lines.count == 1 { lines[0] += " · 完成" }
         return lines.joined(separator: "\n")
-    }
-}
-
-private extension RunDigest.Battle {
-    var summary: String {
-        if count > 0 {
-            let result = lowerBound ? "\(stage) 至少 \(count) 次" : "\(stage) × \(count)"
-            guard let reason, reason != .timesLimit else { return result }
-            return result + "（" + (reason == .weeklyLimit ? "本周奖励已满" : reason.recordedTitle) + "）"
-        }
-        return stage + " · " + (reason?.recordedTitle ?? "未确认结算")
     }
 }
 

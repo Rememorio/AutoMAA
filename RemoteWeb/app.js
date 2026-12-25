@@ -21,7 +21,7 @@ const outcomes = { completed: '已完成', partial: '部分完成', failed: '失
 const actions = { start: '立即运行', resume: '继续上次', stop: '安全停止' }
 const dialog = $('dialog')
 let page = 'overview'
-let snapshot, lastSync, timer, noticeTimer, awaitingRun
+let snapshot, lastSync, timer, noticeTimer, awaitingRun, report
 let readRequest
 let submitting = false
 let warning = ''
@@ -61,6 +61,12 @@ function stamp(value) {
   return d.getMonth() + 1 + '月' + d.getDate() + '日 ' + clock(d)
 }
 
+function recovery(fullAt, reference) {
+  if (Date.parse(fullAt) <= Date.parse(reference)) return '已满'
+  const sameDay = new Date(fullAt).toDateString() === new Date(reference).toDateString()
+  return (sameDay ? clock(fullAt) : stamp(fullAt)) + ' 回满'
+}
+
 function taskPath(tasks, active) {
   const list = el('ol', 'sequence')
   list.setAttribute('aria-label', '任务顺序')
@@ -74,20 +80,80 @@ function taskPath(tasks, active) {
 
 function readings(plan) {
   if (!plan?.sanity.length) return null
-  return el('section', 'readings', el('h3', '', '最近读取的理智'),
-    ...plan.sanity.map(row => el('div', 'row', '账号 ' + row.accountNumber,
-      el('strong', '', row.current + ' / ' + row.maximum), el('small', '', stamp(row.observedAt)))))
+  return el('section', 'readings', el('h3', '', '预计理智'),
+    ...plan.sanity.map(row => el('div', 'reading',
+      el('div', 'row', '账号 ' + row.accountNumber,
+        el('strong', '', (row.estimatedCurrent ?? row.current) + ' / ' + row.maximum),
+        row.fullAt && el('span', 'muted', recovery(row.fullAt, snapshot.status.generatedAt))),
+      el('small', '', stamp(row.observedAt) + ' 实测 ' + row.current))))
+}
+
+function accountView(account, endedAt) {
+  const { alerts, tasks, battles, drops, sanity } = account
+  const name = '账号 ' + account.number + ' · ' + account.server
+  return el('li', 'account',
+    el('div', 'row', el('h3', '', name),
+      alerts.length ? el('small', 'attention', account.resolved + '/' + account.total + ' 已处理')
+        : !battles.length && !tasks.length ? el('small', 'completed', '完成') : null),
+    ...alerts.map(text => el('p', 'attention', text)),
+    ...battles.map(text => el('p', 'battle', icon('fight'), text)),
+    drops.length ? el('p', 'facts', '已识别掉落', ...drops.map(drop => el('span', '', drop.name + ' × ' + drop.quantity))) : null,
+    sanity && el('p', 'facts', '结束时预计理智 ' + sanity.current + '/' + sanity.maximum,
+      el('span', '', recovery(sanity.fullAt, endedAt))),
+    tasks.length ? el('p', '', '已完成　' + tasks.join('、')) : null)
+}
+
+function reportView(run) {
+  if (report.error) return el('p', 'attention', report.error)
+  if (!report.data) return el('p', '', '正在读取战报…')
+  const { accounts, commonTasks, carried } = report.data
+  return el('div', 'report',
+    carried ? el('p', '', carried + ' 个账号此前已处理') : null,
+    commonTasks.length ? el('p', '', '均已完成　' + commonTasks.join('、')) : null,
+    el('ol', '', ...accounts.map(account => accountView(account, run.updatedAt))))
+}
+
+async function toggleReport(id) {
+  if (report?.id === id) {
+    report = null
+    render()
+    return
+  }
+  const current = { id }
+  report = current
+  render()
+  try {
+    const data = await request('reports/' + encodeURIComponent(id))
+    if (report !== current) return
+    if (!Array.isArray(data.accounts) || !Array.isArray(data.commonTasks)) throw Error()
+    current.data = data
+  } catch (error) {
+    if (report !== current) return
+    if (error.status === 401) return pairScreen()
+    current.error = error.status === 404 ? '战报已不可用，请刷新记录。' : '战报读取失败，请重新展开。'
+  }
+  render()
 }
 
 function record(run) {
   const label = el('span', 'outcome ' + run.outcome, icon(run.outcome), outcomes[run.outcome])
-  const count = '完成 ' + run.completedSteps + (run.totalSteps == null ? '' : ' / ' + run.totalSteps) + ' 项'
-  const end = run.outcome === 'interrupted' ? '最后更新 ' : '结束 '
+  const count = run.stepSummary ?? '完成 ' + run.completedSteps + ' 项'
+  const end = run.outcome === 'interrupted' ? ' · 最后更新 ' : ' – '
   const sameDay = new Date(run.startedAt).toDateString() === new Date(run.updatedAt).toDateString()
+  const open = run.hasReport && report?.id === run.id
+  const time = el('small', '', stamp(run.startedAt) + end, el('span', '', sameDay ? clock(run.updatedAt) : stamp(run.updatedAt)))
+  const footer = el('div', 'row record-footer', time)
+  if (run.hasReport) {
+    const show = button(open ? '收起' : '战报', 'report-' + run.id, () => toggleReport(run.id), 'link disclosure')
+    show.setAttribute('aria-expanded', String(open))
+    show.setAttribute('aria-label', (open ? '收起' : '查看') + planTitle(run.planNumber) + ' ' + stamp(run.startedAt) + ' 的战报')
+    show.append(icon('next'))
+    footer.append(show)
+  }
   return el('li', 'record', el('div', 'row', el('strong', '', planTitle(run.planNumber)), label),
-    el('p', '', count, run.unexecutedSteps ? '，未执行 ' + run.unexecutedSteps + ' 项' : ''),
+    el('p', '', count),
     run.reason && el('p', 'attention', run.reason),
-    el('small', '', stamp(run.startedAt) + ' 开始 · ' + end + (sameDay ? clock(run.updatedAt) : stamp(run.updatedAt))))
+    footer, open ? reportView(run) : null)
 }
 
 function historyView(all) {
@@ -171,6 +237,7 @@ function plansView() {
 }
 
 function navigate(target) {
+  if (target !== page) report = null
   page = target
   document.querySelectorAll('nav button').forEach(tab => {
     if (tab.dataset.page === page) {
@@ -216,7 +283,8 @@ async function request(route, body) {
       credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal
     })
     const data = await response.json().catch(() => ({}))
-    if (localTrial && (response.status === 401 || (response.ok && route === 'logout'))) sessionStorage.removeItem('automaa')
+    if (token && (response.status === 401 || (response.ok && route === 'logout')) &&
+        sessionStorage.getItem('automaa') === token) sessionStorage.removeItem('automaa')
     if (response.status !== (route === 'command' ? 202 : 200))
       throw Object.assign(new Error(data.error || '服务返回了异常响应，请检查 Mac 上的远程访问设置。'), { status: response.status })
     if (localTrial && route === 'pair' && data.token) sessionStorage.setItem('automaa', data.token)
@@ -237,7 +305,8 @@ function welcome(title, detail, mode) {
   if (dialog.open) dialog.close()
   $('#explanation').textContent = ''
   clearTimeout(timer)
-  snapshot = awaitingRun = null
+  snapshot = awaitingRun = report = readRequest = null
+  $('#refresh').disabled = $('#reconnect').disabled = false
   $('#workspace').hidden = true
   $('#content').replaceChildren()
   $('#welcome').hidden = false
@@ -300,6 +369,7 @@ async function refresh() {
       return
     }
     snapshot = data
+    if (report && !data.status.history.some(run => run.id === report.id && run.hasReport)) report = null
     lastSync = Date.now()
     $('#code').value = ''
     warning = Math.abs(lastSync - Date.parse(snapshot.status.generatedAt)) > 120000

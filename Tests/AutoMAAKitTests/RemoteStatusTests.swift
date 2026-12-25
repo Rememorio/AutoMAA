@@ -64,11 +64,18 @@ struct RemoteStatusTests {
             #expect(summary.id == plan.id && summary.number == 1)
             #expect(summary.accountCount == 2 && summary.sanity.count == 1)
             #expect(summary.sanity.first?.accountNumber == 2 && summary.sanity.first?.current == 80)
+            let recovered = try RemoteStatus.read(in: directories, now: now.addingTimeInterval(720)).plans[0].sanity[0]
+            #expect(recovered.current == 80 && recovered.estimatedCurrent == 82)
+            #expect(recovered.fullAt == now.addingTimeInterval(45 * 360))
             #expect(summary.nextRunAt == PlanScheduleFormatter.nextRunDate(plan.schedule, after: now))
             #expect(summary.tasks == plan.enabledTasks.map(\.title))
             let later = try RemoteStatus.read(in: directories, now: now.addingTimeInterval(86_400))
             #expect(later.active?.stale == true)
             #expect(later.plans.first?.sanity.isEmpty == true)
+            try HistoryStore(directories: directories).append(.init(timestamp: now, level: .success, message: "done",
+                runID: identity.runID, phase: .completed, planID: plan.id,
+                runAccounts: [.init(number: 1, client: .official, resolved: 1, total: 1, completed: [.recruit])]))
+            #expect(try RemoteStatus.report(for: identity.runID, in: directories) == nil)
         }
     }
 
@@ -133,10 +140,16 @@ struct RemoteStatusTests {
         try fixture { directories, _ in
             let store = HistoryStore(directories: directories)
             let removedPlan = UUID()
-            for offset in 0...20 {
+            let expiredID = UUID()
+            try store.append(.init(timestamp: now, level: .success, message: "done", runID: expiredID,
+                                   phase: .completed, planID: removedPlan,
+                                   runAccounts: [.init(number: 1, client: .official, resolved: 1, total: 1)]))
+            #expect(try RemoteStatus.report(for: expiredID, in: directories) != nil)
+            for offset in 1...20 {
                 try store.append(.init(timestamp: now.addingTimeInterval(Double(offset)), level: .success, message: "private",
                                        runID: UUID(), phase: .completed, progress: 1, planID: removedPlan))
             }
+            #expect(try RemoteStatus.report(for: expiredID, in: directories) == nil)
             try store.append(.init(timestamp: now.addingTimeInterval(21), level: .warning, message: "private notification",
                                    runID: UUID(), phase: .completed, progress: 1, planID: plan.id))
             let status = try RemoteStatus.read(in: directories)
@@ -145,6 +158,8 @@ struct RemoteStatusTests {
             let oldest = try #require(status.history.last)
             #expect(oldest.startedAt == now.addingTimeInterval(2))
             #expect(oldest.outcome == .completed && oldest.planID == removedPlan && oldest.planNumber == nil)
+            #expect(status.history.allSatisfy { !$0.hasReport })
+            #expect(try RemoteStatus.report(for: oldest.id, in: directories) == nil)
         }
     }
 

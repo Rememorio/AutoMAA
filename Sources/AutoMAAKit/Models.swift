@@ -794,6 +794,7 @@ public struct LogEntry: Codable, Identifiable, Sendable, Equatable {
     /// Only set for a high-rarity recruitment notice, never for an automatically handled slot.
     public var recruitRarity: Int?
     public var runSummary: WorkflowRunSummary?
+    public var runAccounts: [RunDigest.Account]?
     public var updateInformation: MAAUpdateInformation?
     public var fightResult: FightResult?
     /// Outcomes of phases actually attempted during this run, before they are combined for the checkpoint.
@@ -827,6 +828,7 @@ public struct LogEntry: Codable, Identifiable, Sendable, Equatable {
         task: TaskKind? = nil,
         recruitRarity: Int? = nil,
         runSummary: WorkflowRunSummary? = nil,
+        runAccounts: [RunDigest.Account]? = nil,
         updateInformation: MAAUpdateInformation? = nil,
         fightResult: FightResult? = nil,
         executedFightPhases: [FightResult]? = nil,
@@ -849,6 +851,7 @@ public struct LogEntry: Codable, Identifiable, Sendable, Equatable {
         self.task = task
         self.recruitRarity = recruitRarity
         self.runSummary = runSummary
+        self.runAccounts = runAccounts
         self.updateInformation = updateInformation
         self.fightResult = fightResult
         self.executedFightPhases = executedFightPhases
