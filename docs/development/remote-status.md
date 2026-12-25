@@ -1,6 +1,6 @@
 # 读取运行状态
 
-在 Mac 上保存配置后，即使主窗口已关闭，也可以用随 App 分发的 Runner 读取状态。按[从源码运行](./index#从源码运行)构建后，在仓库根目录执行以下命令。
+从 v0.20.0-beta.7 起，在 Mac 上保存配置后，即使主窗口已关闭，也可以用随 App 分发的 Runner 读取状态。按[从源码运行](./index#从源码运行)构建后，在仓库根目录执行以下命令。
 
 ```bash
 ./.build/AutoMAA.app/Contents/MacOS/AutoMAARunner --status

@@ -1,6 +1,6 @@
 # 手机远程访问
 
-远程访问目前仅在开发版中提供。
+远程访问从 [v0.20.0-beta.7 预发布版](https://github.com/Rememorio/AutoMAA/releases/tag/v0.20.0-beta.7)起提供。
 
 手机或平板用浏览器就能看当前任务、下次定时和最近的运行结果，也可以把网页[添加到主屏幕](#添加到主屏幕)。设备默认只读。给自己的设备授予控制权限后，还能运行方案、继续上次或安全停止。
 
@@ -9,7 +9,7 @@
 <figure class="guide-screenshot">
   <img class="theme-shot theme-shot-light" src="../assets/screenshots/remote-light.webp" width="780" height="1688" style="max-width: 320px; margin: auto" loading="lazy" alt="手机总览显示方案 1 正在第二个账号上公开招募，进度 43%，下方为下次定时、理智和最近运行" />
   <img class="theme-shot theme-shot-dark" src="../assets/screenshots/remote-dark.webp" width="780" height="1688" style="max-width: 320px; margin: auto" loading="lazy" alt="手机总览显示方案 1 正在第二个账号上公开招募，进度 43%，下方为下次定时、理智和最近运行" />
-  <figcaption>开发版手机总览，使用演示数据。允许控制的设备还会显示“安全停止”。</figcaption>
+  <figcaption>v0.20.0-beta.7 手机总览，使用演示数据。允许控制的设备还会显示“安全停止”。</figcaption>
 </figure>
 
 ## 选择连接方式
@@ -104,7 +104,7 @@ automaa.home.arpa {
 <figure class="guide-screenshot">
   <img class="theme-shot theme-shot-light" src="../assets/screenshots/remote-report-light.webp" width="780" height="1688" style="max-width: 320px; margin: auto" loading="lazy" alt="展开的战报将基建失败的账号 2 排在首位，下方列出各账号的关卡、掉落和预计理智" />
   <img class="theme-shot theme-shot-dark" src="../assets/screenshots/remote-report-dark.webp" width="780" height="1688" style="max-width: 320px; margin: auto" loading="lazy" alt="展开的战报将基建失败的账号 2 排在首位，下方列出各账号的关卡、掉落和预计理智" />
-  <figcaption>开发版战报示例。三个账号都完成了公开招募和领取奖励，账号 2 的基建需要检查。</figcaption>
+  <figcaption>v0.20.0-beta.7 战报示例。三个账号都完成了公开招募和领取奖励，账号 2 的基建需要检查。</figcaption>
 </figure>
 
 | 操作 | 确认后会发生什么 |
