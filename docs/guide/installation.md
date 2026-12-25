@@ -2,7 +2,7 @@
 
 准备一台 **Apple Silicon Mac（macOS 14+）**。已有能连接游戏的 MAA 环境？用 `maa version` 确认版本后，直接[下载 AutoMAA](#下载并安装-automaa)。
 
-本文以 [v0.19.0 正式版](https://github.com/Rememorio/AutoMAA/blob/v0.19.0/docs/guide/installation.md)为准。[v0.20.0-beta.7 预发布版](https://github.com/Rememorio/AutoMAA/releases/tag/v0.20.0-beta.7)还支持[手机远程访问](./remote-access)、[飞书群推送](./scheduling#飞书群推送)、系统屏幕捕捉和录屏权限检查。macOS 27.3 上的旧截图方式可能失效，请先查看[兼容性说明](../troubleshooting/common#游戏有画面但无法识别)。
+本文以 [v0.19.0 正式版](https://github.com/Rememorio/AutoMAA/blob/v0.19.0/docs/guide/installation.md)为准。[v0.20.0-beta.8 预发布版](https://github.com/Rememorio/AutoMAA/releases/tag/v0.20.0-beta.8)还支持[手机远程访问](./remote-access)、[飞书群推送](./scheduling#飞书群推送)、系统屏幕捕捉和录屏权限检查。macOS 27.3 上的旧截图方式可能失效，请先查看[兼容性说明](../troubleshooting/common#游戏有画面但无法识别)。
 
 公开 DMG 使用临时签名。已有 Apple Development 证书的开发者可[从源码构建本机签名版](./updates#从源码构建并沿用本机签名)，后续通过应用内更新沿用该证书。
 
