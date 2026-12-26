@@ -48,6 +48,7 @@ export default defineConfig({
       {
         text: "项目",
         items: [
+          { text: "社区集成", link: "/integrations/" },
           { text: "参与开发", link: "/development/" },
           { text: "项目关系与致谢", link: "/about/credits" },
           { text: "GitHub", link: "https://github.com/Rememorio/AutoMAA" },
@@ -71,6 +72,7 @@ export default defineConfig({
           { text: "执行流程与续跑", link: "/guide/workflow" },
           { text: "每周定时运行", link: "/guide/scheduling" },
           { text: "手机远程访问", link: "/guide/remote-access" },
+          { text: "社区集成", link: "/integrations/" },
           { text: "更新应用与 MAA", link: "/guide/updates" },
         ],
       },

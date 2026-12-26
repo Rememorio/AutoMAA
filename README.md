@@ -41,6 +41,10 @@ AutoMAA 是 macOS 上的原生 [MAA](https://github.com/MaaAssistantArknights/Ma
 
 [常见问题](https://rememorio.github.io/AutoMAA/troubleshooting/common) · [更新应用与 MAA](https://rememorio.github.io/AutoMAA/guide/updates) · [备份配置](https://rememorio.github.io/AutoMAA/reference/configuration#备份与恢复) · [安全与隐私](https://rememorio.github.io/AutoMAA/reference/safety)
 
+## 社区集成
+
+在 Home Assistant 仪表盘查看方案进度和预计理智，或通过 AstrBot 在 QQ 里查询状态、订阅异常提醒。两项集成都需另行安装，详见[社区集成](https://rememorio.github.io/AutoMAA/integrations/)。
+
 ## 参与贡献
 
 欢迎[提问、报错或提建议](https://github.com/Rememorio/AutoMAA/issues/new/choose)。报错时请附复现步骤、“设置 → 关于”里复制的诊断信息和已脱敏的相关日志。安全问题请[私密报告](./SECURITY.md)。
