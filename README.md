@@ -39,11 +39,7 @@ AutoMAA 是 macOS 上的原生 [MAA](https://github.com/MaaAssistantArknights/Ma
 2. 手动完成游戏更新、登录和必要确认，记下 MaaTools 地址，退出游戏并结束其他 MAA 任务。
 3. 按[首次配置](https://rememorio.github.io/AutoMAA/guide/getting-started)添加一个客户端和账号。选好方案，核对执行账号与资源消耗，点 ▶ 开始。第一次请在场观察，结束后到“运行记录”查看结果。
 
-[常见问题](https://rememorio.github.io/AutoMAA/troubleshooting/common) · [更新应用与 MAA](https://rememorio.github.io/AutoMAA/guide/updates) · [备份配置](https://rememorio.github.io/AutoMAA/reference/configuration#备份与恢复) · [安全与隐私](https://rememorio.github.io/AutoMAA/reference/safety)
-
-## 社区集成
-
-在 Home Assistant 仪表盘查看方案进度和预计理智，或通过 AstrBot 在 QQ 里查询状态、订阅异常提醒。两项集成都需另行安装，详见[社区集成](https://rememorio.github.io/AutoMAA/integrations/)。
+[常见问题](https://rememorio.github.io/AutoMAA/troubleshooting/common) · [更新应用与 MAA](https://rememorio.github.io/AutoMAA/guide/updates) · [备份配置](https://rememorio.github.io/AutoMAA/reference/configuration#备份与恢复) · [安全与隐私](https://rememorio.github.io/AutoMAA/reference/safety) · [社区集成](https://rememorio.github.io/AutoMAA/integrations/)
 
 ## 参与贡献
 
