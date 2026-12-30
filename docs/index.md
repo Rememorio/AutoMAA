@@ -54,6 +54,7 @@ description: 在 Mac 上用 MAA 安排《明日方舟》多账号日常，按时
     <a href="./guide/scheduling#飞书群推送">飞书群推送（预发布版）</a>
     <a href="https://github.com/Rememorio/AutoMAA/blob/v0.19.0/docs/guide/scheduling.md">v0.19.0 通知指南</a>
     <a href="./troubleshooting/common">常见问题</a>
+    <a href="./integrations/">社区集成</a>
     <a href="./development/">参与开发</a>
     <a href="./about/credits">项目关系与致谢</a>
   </nav>
