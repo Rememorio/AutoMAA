@@ -358,9 +358,9 @@ private actor OwnershipCommands: CommandRunning {
     func run(executable: String, arguments: [String], environment: [String: String], timeout: TimeInterval,
              observeCancellation: Bool, startupScreenshotPolicy: StartupScreenshotPolicy?,
              startupUpdateWait: StartupUpdateWait?) async throws -> CommandResult {
-        let command = arguments.first ?? ""
+        let command = try fixtureCommand(arguments: arguments, environment: environment)
         commands.append(command)
-        if command == "run" || command == "closedown" {
+        if arguments.first == "run" {
             gameCommands.append(command)
             if command == "closedown" {
                 await MainActor.run {

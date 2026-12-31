@@ -52,6 +52,10 @@ public enum MAAProfileName {
         let trimmed = result.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
         return trimmed.isEmpty ? "default" : trimmed
     }
+
+    package static func comparisonKey(_ value: String) -> String {
+        normalize(value).folding(options: .caseInsensitive, locale: nil)
+    }
 }
 
 package struct AccountSwitchingCheck: Equatable, Sendable {
@@ -120,7 +124,7 @@ public enum ConfigurationValidator {
             to: &result
         )
 
-        let profiles = configuration.clients.map { MAAProfileName.normalize($0.profileName) }
+        let profiles = configuration.clients.map { MAAProfileName.comparisonKey($0.profileName) }
         appendDuplicateProblems(
             profiles,
             id: "duplicate-profile",

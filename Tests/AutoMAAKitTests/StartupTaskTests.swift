@@ -4,6 +4,25 @@ import Testing
 
 @Suite("Startup task ownership")
 struct StartupTaskTests {
+    @Test("another file with the same profile name cannot redirect a client", arguments: ["json", "yaml", "yml"])
+    func shadowedProfile(fileExtension: String) throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "automaa-profile-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directories = AppDirectories(root: root)
+        try directories.prepare()
+        let file = directories.maaConfig.appending(path: "profiles/test-client.\(fileExtension)")
+        try Data("handwritten".utf8).write(to: file)
+        let client = ClientConfiguration(name: "测试客户端", kind: .official, appPath: root.appending(path: "Test.app").path,
+            address: "127.0.0.1:61388", profileName: "test client", bundleIdentifier: "dev.automaa.tests.profile",
+            accounts: [AccountConfiguration(name: "测试账号")])
+        let config = AppConfiguration(cliPath: "/usr/bin/true", clients: [client], plans: [.lightRoutine])
+        #expect(throws: MAAConfigurationWriterError.self) {
+            try MAAConfigurationWriter(directories: directories).prepare(config)
+        }
+        #expect(try String(contentsOf: file, encoding: .utf8) == "handwritten")
+        #expect(!FileManager.default.fileExists(atPath: directories.generatedManifest.path))
+    }
+
     @Test("client capture choice survives saving and applies to both types of profile")
     func captureChoice() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "automaa-capture-\(UUID())")
@@ -66,7 +85,7 @@ struct StartupTaskTests {
         #expect(diagnosis.guidance.contains(hint))
     }
 
-    @Test("account preparation selects the server without enabling Core lifecycle operations",
+    @Test("account preparation and shutdown target the configured server",
           arguments: ClientKind.allCases)
     func parameters(kind: ClientKind) throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "automaa-startup-tests-\(UUID())")
@@ -92,9 +111,19 @@ struct StartupTaskTests {
         #expect(params.count == (kind.supportsAccountSwitching ? 3 : 2))
         let manifest = try JSONDecoder().decode([String].self, from: Data(contentsOf: directories.generatedManifest))
         #expect(manifest.filter { $0.hasSuffix("-startup.json") } == ["tasks/\(name).json"])
+
+        let shutdown = "tasks/\(client.id.uuidString.lowercased())-closedown.json"
+        #expect(manifest.filter { $0.hasSuffix("-closedown.json") } == [shutdown])
+        let shutdownData = try Data(contentsOf: directories.maaConfig.appending(path: shutdown))
+        let file = try #require(JSONSerialization.jsonObject(with: shutdownData) as? [String: Any])
+        #expect(file["client_type"] as? String == kind.maaClientType)
+        let entries = try #require(file["tasks"] as? [[String: Any]])
+        #expect(entries.count == 1)
+        #expect(entries.first?["type"] as? String == "CloseDown")
+        #expect(entries.first?["params"] as? [String: String] == ["client_type": kind.maaTaskClientType])
     }
 
-    @Test("startup cleanup preserves handwritten tasks even when the manifest is lost",
+    @Test("lifecycle task cleanup preserves handwritten tasks even when the manifest is lost",
           arguments: [false, true])
     func cleanup(missingManifest: Bool) throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "automaa-startup-cleanup-\(UUID())")
@@ -109,6 +138,7 @@ struct StartupTaskTests {
         let taskDirectory = directories.maaConfig.appending(path: "tasks")
         let before = try FileManager.default.contentsOfDirectory(atPath: taskDirectory.path)
         #expect(before.contains { $0.hasSuffix("-startup.json") })
+        #expect(before.contains { $0.hasSuffix("-closedown.json") })
         let manual = taskDirectory.appending(path: "my-startup.json")
         try Data("handwritten".utf8).write(to: manual)
         if missingManifest { try FileManager.default.removeItem(at: directories.generatedManifest) }
@@ -119,9 +149,14 @@ struct StartupTaskTests {
     }
 }
 
-func isStartupTask(arguments: [String], environment: [String: String]) throws -> Bool {
-    guard arguments.first == "run", arguments.count > 1, let config = environment["MAA_CONFIG_DIR"] else { return false }
+func fixtureCommand(arguments: [String], environment: [String: String]) throws -> String {
+    let command = arguments.first ?? ""
+    guard command == "run", arguments.count > 1, let config = environment["MAA_CONFIG_DIR"] else { return command }
     let url = URL(filePath: config).appending(path: "tasks/\(arguments[1]).json")
     let payload = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
-    return (payload?["tasks"] as? [[String: Any]])?.first?["type"] as? String == "StartUp"
+    switch (payload?["tasks"] as? [[String: Any]])?.first?["type"] as? String {
+    case "StartUp": return "startup"
+    case "CloseDown": return "closedown"
+    default: return command
+    }
 }

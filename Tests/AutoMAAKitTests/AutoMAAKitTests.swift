@@ -87,7 +87,7 @@ private final class StubClientRuntime: PortProbing, GameProcessControlling {
 private actor StubCommandRunner: CommandRunning {
     struct Call: Sendable {
         let arguments: [String]
-        let isStartup: Bool
+        let command: String
         let timeout: TimeInterval
         let startupScreenshotPolicy: StartupScreenshotPolicy?
         let startupUpdateTimeout: TimeInterval?
@@ -115,18 +115,18 @@ private actor StubCommandRunner: CommandRunning {
             try writeInspectionFixture(.unknown, environment: environment)
             return Self.success
         }
-        let isStartup = try isStartupTask(arguments: arguments, environment: environment)
-        recordedCalls.append(Call(arguments: arguments, isStartup: isStartup, timeout: timeout,
+        let command = try fixtureCommand(arguments: arguments, environment: environment)
+        recordedCalls.append(Call(arguments: arguments, command: command, timeout: timeout,
                                   startupScreenshotPolicy: startupScreenshotPolicy,
                                   startupUpdateTimeout: startupUpdateWait?.timeout))
-        if isStartup {
+        if command == "startup" {
             XCTAssertTrue(arguments.contains("--no-auto-reconnect"))
             let result = startupResults.isEmpty ? Self.success : startupResults.removeFirst()
             if result.startupUpdateWaitExtended { await startupUpdateWait?.onExtension() }
             return result
         }
         XCTAssertFalse(arguments.contains("--no-auto-reconnect"))
-        switch arguments.first {
+        switch command {
         case "dir":
             return CommandResult(
                 exitCode: 1,
@@ -144,7 +144,7 @@ private actor StubCommandRunner: CommandRunning {
     }
 
     func calls(for command: String) -> [Call] {
-        recordedCalls.filter { command == "startup" ? $0.isStartup : (!$0.isStartup && $0.arguments.first == command) }
+        recordedCalls.filter { $0.command == command }
     }
 
     private static let success = CommandResult(
@@ -1483,11 +1483,27 @@ final class AutoMAAKitTests: XCTestCase {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         var config = populatedConfiguration()
-        config.clients[1].profileName = config.clients[0].profileName
-
-        XCTAssertThrowsError(try MAAConfigurationWriter(directories: AppDirectories(root: root)).prepare(config)) { error in
-            XCTAssertEqual(error.localizedDescription, "每个客户端需要使用不同的 MAA Profile 名称")
+        let writer = MAAConfigurationWriter(directories: AppDirectories(root: root))
+        for duplicate in ["client-1", "CLIENT 1"] {
+            config.clients[1].profileName = duplicate
+            XCTAssertThrowsError(try writer.prepare(config)) { error in
+                XCTAssertEqual(error.localizedDescription, "每个客户端需要使用不同的 MAA Profile 名称")
+            }
         }
+    }
+
+    func testProfileCaseChangeKeepsTheNewAddress() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let writer = MAAConfigurationWriter(directories: AppDirectories(root: root))
+        var config = populatedConfiguration()
+        config.clients[0].address = "127.0.0.1:61490"
+        try writer.prepare(config)
+        config.clients[0].profileName = "Client-1"
+        config.clients[0].address = "127.0.0.1:61491"
+        try writer.prepare(config)
+        let profile = try String(contentsOf: root.appending(path: "MAA/profiles/Client-1.toml"), encoding: .utf8)
+        XCTAssertTrue(profile.contains("address = \"127.0.0.1:61491\""))
     }
 
     func testConfigurationRoundTrip() throws {
@@ -2961,7 +2977,7 @@ final class AutoMAAKitTests: XCTestCase {
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let script = """
         #!/bin/zsh
-        if [[ "$1" == "run" && "${2##*-}" != "startup" ]]; then
+        if [[ "$1" == "run" && "${2##*-}" == "recruit" ]]; then
           printf '%s\\n' \
             'Detected tags:' \
             '1. ★★★★★★ 高级资深干员, 远程位, 输出, 生存, 狙击干员' \
@@ -3467,7 +3483,7 @@ final class AutoMAAKitTests: XCTestCase {
         let cli = root.appending(path: "maa-cli")
         let script = """
         #!/bin/sh
-        if [ "$1" = "run" ] && [ "${2##*-}" != "startup" ]; then
+        if [ "$1" = "run" ] && [ "${2##*-}" = "fight" ]; then
           mkdir -p "$MAA_STATE_DIR/debug"
           printf '%s\\n' \
             'Assistant::append_callback | SubTaskStart {"taskchain":"Fight","subtask":"ProcessTask","details":{"task":"EndOfAction"}}' \
@@ -4117,7 +4133,7 @@ final class AutoMAAKitTests: XCTestCase {
             printf '%s\n' '\(startupFailureOutput)' >&2
             exit 1
           fi
-        elif [ "$1" = "run" ] && [ "${2##*-}" != "startup" ]; then
+        elif [ "$1" = "run" ] && [ "${2##*-}" = "award" ]; then
           count=0
           [ ! -f "\(taskCounter)" ] || count=$(sed -n '1p' "\(taskCounter)")
           count=$((count + 1))
@@ -4236,6 +4252,36 @@ final class AutoMAAKitTests: XCTestCase {
         plan.infrast.enabled = false
         plan.award.enabled = true
         return AppConfiguration(cliPath: "/usr/bin/true", clients: clients, plans: [plan])
+    }
+
+    @MainActor
+    func testMAACommandsUseEachClientsProfileWithoutAddressOverrides() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directories = AppDirectories(root: root)
+        var config = try capturePlan(at: root, captureModes: [false, false])
+        config.clients[0].profileName = "capture 0"
+        config.clients[1].kind = .yoStarJP
+        let runtime = StubClientRuntime(closesOnForce: true, opensOnWait: true)
+        let commands = StubCommandRunner()
+        let runner = WorkflowRunner(directories: directories, portProbe: runtime, gameController: runtime,
+            shutdownPolicy: .immediate, commandRunner: commands)
+        let report = await runner.run(config, planID: config.plans[0].id)
+        XCTAssertTrue(report.isSuccess)
+
+        let profiles = ["capture-0", "capture-1"]
+        for (client, name) in zip(config.clients, profiles) {
+            let url = directories.maaConfig.appending(path: "profiles/\(name).toml")
+            let profile = try String(contentsOf: url, encoding: .utf8)
+            XCTAssertTrue(profile.contains("address = \"\(client.address)\""))
+        }
+        for command in ["startup", "run", "closedown"] {
+            let calls = await commands.calls(for: command)
+            XCTAssertEqual(calls.map { $0.arguments.first }, ["run", "run"], command)
+            let options = command == "startup" ? ["--no-auto-reconnect"] : []
+            XCTAssertEqual(calls.map { Array($0.arguments.dropFirst(2)) },
+                           profiles.map { options + ["-p", $0, "--batch"] }, command)
+        }
     }
 
     @MainActor

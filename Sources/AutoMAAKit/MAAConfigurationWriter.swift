@@ -1,6 +1,8 @@
 import Foundation
 
 extension ClientConfiguration {
+    var maaProfileName: String { MAAProfileName.normalize(profileName) }
+
     var maaConnection: [(String, String)] {
         var fields = [("preset", "PlayCover"), ("address", address)]
         if usesSystemScreenCapture { fields.append(("config", "MacSCK")) }
@@ -33,8 +35,11 @@ public struct MAAConfigurationWriter: Sendable {
         try validate(configuration)
         var generated: Set<String> = []
         for client in configuration.clients {
-            generated.insert("profiles/\(safeName(client.profileName)).toml")
-            try writeProfile(for: client)
+            generated.insert("profiles/\(client.maaProfileName).toml")
+            let shutdown = shutdownTaskName(clientID: client.id)
+            generated.insert("tasks/\(shutdown).json")
+            try writeTaskFile(name: shutdown, title: "退出游戏", type: "CloseDown",
+                              parameters: ["client_type": client.kind.maaTaskClientType], client: client)
             for account in client.accounts {
                 let name = startupTaskName(clientID: client.id, accountID: account.id)
                 generated.insert("tasks/\(name).json")
@@ -73,6 +78,10 @@ public struct MAAConfigurationWriter: Sendable {
         }
         try removeStaleGeneratedFiles(keeping: generated)
         try removeOrphanedTaskFiles(keeping: generated)
+        // A case-only rename can refer to the same file as the old manifest entry.
+        for client in configuration.clients {
+            try writeProfile(for: client)
+        }
         let manifest = try JSONEncoder().encode(generated.sorted())
         try manifest.write(to: directories.generatedManifest, options: .atomic)
     }
@@ -85,11 +94,27 @@ public struct MAAConfigurationWriter: Sendable {
         "\(clientID.uuidString.lowercased())-\(accountID.uuidString.lowercased())-startup"
     }
 
+    func shutdownTaskName(clientID: UUID) -> String {
+        "\(clientID.uuidString.lowercased())-closedown"
+    }
+
     private func validate(_ configuration: AppConfiguration) throws {
         if let problem = ConfigurationValidator.structuralProblems(in: configuration).first(where: {
             $0.severity == .error
         }) {
             throw MAAConfigurationWriterError.invalidConfiguration(problem.message)
+        }
+        // maa-cli resolves JSON and YAML before the generated TOML profile.
+        let profiles = directories.maaConfig.appending(path: "profiles")
+        for client in configuration.clients {
+            let name = client.maaProfileName
+            if ["json", "yaml", "yml"].contains(where: {
+                FileManager.default.fileExists(atPath: profiles.appending(path: "\(name).\($0)").path)
+            }) {
+                throw MAAConfigurationWriterError.invalidConfiguration(
+                    "MAA Profile「\(name)」与已有的 JSON 或 YAML 文件重名，请在连接详情中更换 Profile 名称"
+                )
+            }
         }
     }
 
@@ -98,7 +123,7 @@ public struct MAAConfigurationWriter: Sendable {
         let lines = ["[connection]"] + fields + [""]
         let url = directories.maaConfig
             .appending(path: "profiles")
-            .appending(path: "\(safeName(client.profileName)).toml")
+            .appending(path: "\(client.maaProfileName).toml")
         try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 
@@ -285,10 +310,6 @@ public struct MAAConfigurationWriter: Sendable {
         }
     }
 
-    private func safeName(_ value: String) -> String {
-        MAAProfileName.normalize(value)
-    }
-
     private func escaped(_ value: String) -> String {
         value.unicodeScalars.map { scalar in
             switch scalar.value {
@@ -324,7 +345,7 @@ public struct MAAConfigurationWriter: Sendable {
         let tasksDirectory = directories.maaConfig.appending(path: "tasks")
         let uuid = #"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"#
         let workflow = "(?:\(uuid)-){2,3}(?:fight|recruit|infrast|mall|award)"
-        let pattern = "^(?:\(workflow)|\(uuid)-\(uuid)-startup)\\.json$"
+        let pattern = "^(?:\(workflow)|\(uuid)-\(uuid)-startup|\(uuid)-closedown)\\.json$"
         let expression = try NSRegularExpression(pattern: pattern)
         let files = try FileManager.default.contentsOfDirectory(at: tasksDirectory, includingPropertiesForKeys: nil)
         for url in files {

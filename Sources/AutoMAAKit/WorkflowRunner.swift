@@ -2726,9 +2726,10 @@ public final class WorkflowRunner {
         let initial = try await shutdownState(client)
         if initial.portOpen, initial.processRunning, !Task.isCancelled, canCapture(client) {
             let startedAt = ContinuousClock.now
+            let name = MAAConfigurationWriter(directories: directories).shutdownTaskName(clientID: client.id)
             let result = await runCommand(
                 executable: configuration.cliPath,
-                arguments: ["closedown", client.kind.maaClientType] + commonArguments(client),
+                arguments: ["run", name] + commonArguments(client),
                 timeout: timeoutPolicy.shutdown,
                 ignoreCancellation: true,
                 logContext: "\(clientText(client)) · MAA 退出请求"
@@ -2958,7 +2959,7 @@ public final class WorkflowRunner {
     }
 
     private func commonArguments(_ client: ClientConfiguration) -> [String] {
-        ["-a", client.address, "-p", safeProfileName(client.profileName), "--batch"]
+        ["-p", client.maaProfileName, "--batch"]
     }
 
     private func clientText(_ client: ClientConfiguration) -> String {
@@ -2967,13 +2968,6 @@ public final class WorkflowRunner {
 
     private func accountText(_ account: AccountConfiguration) -> String {
         "账号「\(account.displayName)」"
-    }
-
-    private func safeProfileName(_ value: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-        let result = value.unicodeScalars.map { allowed.contains($0) ? String($0) : "-" }.joined()
-        let trimmed = result.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-        return trimmed.isEmpty ? "default" : trimmed
     }
 
     private func runDiagnosticCommand(

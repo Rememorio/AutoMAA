@@ -2148,8 +2148,9 @@ final class AppModel: ObservableObject {
         guard !client.profileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return "请填写 MAA Profile 名称。"
         }
+        let profileKey = MAAProfileName.comparisonKey(client.profileName)
         guard !configuration.clients.contains(where: {
-            $0.id != client.id && MAAProfileName.normalize($0.profileName) == MAAProfileName.normalize(client.profileName)
+            $0.id != client.id && MAAProfileName.comparisonKey($0.profileName) == profileKey
         }) else { return "该 MAA Profile 已被其他客户端使用。" }
         var candidate = configuration
         if isNew {
@@ -2615,13 +2616,9 @@ final class AppModel: ObservableObject {
         return latest.timestamp >= lockDate.addingTimeInterval(-1) ? latest : nil
     }
 
-    private func normalizedProfile(_ value: String) -> String {
-        MAAProfileName.normalize(value)
-    }
-
     private func uniqueProfileName() -> String {
         var index = configuration.clients.count + 1
-        let used = Set(configuration.clients.map { normalizedProfile($0.profileName) })
+        let used = Set(configuration.clients.map { MAAProfileName.comparisonKey($0.profileName) })
         while used.contains("client-\(index)") { index += 1 }
         return "client-\(index)"
     }

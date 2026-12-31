@@ -24,7 +24,7 @@
 ::: details 手动填写连接详情
 - **服务器与 Bundle ID** 应与游戏应用一致。自动发现支持标准安装位置中的简中官服、繁中服、国际服、日服和韩服，其他情况可手动选择。
 - **MaaTools 地址** 填游戏窗口显示的本机地址，常见值为 `127.0.0.1:1717`。
-- **MAA Profile** 是客户端的独立配置名，每个客户端各用一个，例如 `client-cn`、`client-jp`。
+- **MAA Profile** 是客户端的独立配置名。每个客户端各用一个，例如 `client-cn`、`client-jp`。仅大小写不同的名称视为重名。如果提示与已有的 JSON 或 YAML 文件重名，请更换 Profile 名称，保留原文件。
 - **截图方式** 默认使用 maa-cli 的 PlayCover 配置。macOS 27.3 上如遇截图问题，查看[系统屏幕捕捉](../troubleshooting/common#游戏有画面但无法识别)和[录屏权限](../troubleshooting/common#录屏权限与更新后重新授权)。这两项分别从 v0.20.0-beta.1 和 beta.3 开始提供。
 :::
 

@@ -464,15 +464,15 @@ private actor FightTestCommands: CommandRunning {
             let path = directories.root.appending(path: "maa-\(arguments[1])").path
             return FileManager.default.fileExists(atPath: path) ? command(path) : command(exit: 1)
         }
-        let isStartup = try isStartupTask(arguments: arguments, environment: environment)
-        if isStartup, blockStateSave {
+        let action = try fixtureCommand(arguments: arguments, environment: environment)
+        if action == "startup", blockStateSave {
             try FileManager.default.removeItem(at: directories.executionState)
             try FileManager.default.createDirectory(at: directories.executionState, withIntermediateDirectories: true)
         }
-        if isStartup, blockWeeklySave {
+        if action == "startup", blockWeeklySave {
             try FileManager.default.createDirectory(at: directories.weeklyAnnihilation, withIntermediateDirectories: true)
         }
-        guard arguments.first == "run", !isStartup else { return command(exit: arguments.first == "dir" ? 1 : 0) }
+        guard action == "run" else { return command(exit: action == "dir" ? 1 : 0) }
         let name = arguments[1]
         if name == FightStageInspection.taskName {
             XCTAssertNotEqual(environment["MAA_CONFIG_DIR"], directories.maaConfig.path)

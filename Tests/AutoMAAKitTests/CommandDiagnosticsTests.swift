@@ -401,13 +401,14 @@ private actor DiagnosticCommands: CommandRunning {
             return .init(exitCode: 1, standardOutput: "", standardError: "no test installation", timedOut: false)
         }
         let reply: Reply
-        if try isStartupTask(arguments: arguments, environment: environment) {
+        switch try fixtureCommand(arguments: arguments, environment: environment) {
+        case "startup":
             startupCount += 1
             reply = startups.isEmpty ? Reply() : startups.removeFirst()
-        } else if arguments.first == "run" {
+        case "run":
             taskCount += 1
             reply = tasks.isEmpty ? Reply() : tasks.removeFirst()
-        } else {
+        default:
             return Reply().result
         }
         if let path = environment["MAA_STATE_DIR"] {

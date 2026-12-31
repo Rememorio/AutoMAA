@@ -66,7 +66,9 @@ v0.20.0-beta.3 起，`AutoMAARunner --check-screen-capture` 只检查当前进�
 
 ### 账号准备和恢复
 
-按客户端和账号生成 `StartUp` 任务，沿用客户端 Profile、服务器映射和账号片段。设置 `start_game_enabled=false`，通过 `maa run --no-auto-reconnect` 执行，把重启交给 `WorkflowRunner`。带服务器参数的 `maa startup` 预设会启用 Core 内部重启，而 PlayTools 只能停止游戏。
+`maa run` 通过 `-p` 选择客户端 Profile，从 `connection.address` 读取 MaaTools 地址。账号准备、日常任务和退出游戏都在任务文件中指定服务器。每个客户端生成一份 `CloseDown` 任务，退出后仍须确认进程已结束且端口已释放。
+
+按客户端和账号生成 `StartUp` 任务，按需传入账号片段。设置 `start_game_enabled=false`，通过 `maa run --no-auto-reconnect` 执行，把重启交给 `WorkflowRunner`。带服务器参数的 `maa startup` 预设会启用 Core 内部重启，而 PlayTools 只能停止游戏。
 
 | 场景 | 判定依据 |
 | --- | --- |
